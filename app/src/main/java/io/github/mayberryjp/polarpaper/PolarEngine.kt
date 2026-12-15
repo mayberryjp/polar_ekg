@@ -51,6 +51,7 @@ data class LiveState(
     val elapsedMs: Long = 0,
     val sessions: List<SessionSummary> = emptyList(),
     val report: SessionSummary? = null,
+    val review: SessionReview? = null,
     val error: String? = null,
 )
 
@@ -66,6 +67,8 @@ class PolarEngine(private val context: Context) {
     private var hrJob: Job? = null
     private var ecgJob: Job? = null
     private var connectionTimeout: Job? = null
+    private var reviewJob: Job? = null
+    private var seekJob: Job? = null
     private val sessionLock = Mutex()
     private var sessionId: Long? = null
     private var sessionStart = 0L
@@ -92,8 +95,8 @@ class PolarEngine(private val context: Context) {
         scope.launch {
             while (true) {
                 delay(100)
-                if (!foregroundVisible && !state.value.recording && !state.value.busy) {
-                    if (state.value.deviceId != null || state.value.scanning) clearConnection()
+                if (!foregroundVisible && state.value.scanning) stopScan()
+                if (!foregroundVisible && state.value.deviceId == null && !state.value.recording && !state.value.busy) {
                     delay(900)
                     continue
                 }
@@ -217,6 +220,14 @@ class PolarEngine(private val context: Context) {
         if (state.value.deviceId != null || state.value.busy) return
         stopScan()
         mutable.update { it.copy(deviceId = id, status = "Connecting to $id", error = null, report = null) }
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, RecordingService::class.java)
+                .setAction(RecordingService.KEEP_CONNECTED))
+        } catch (e: Exception) {
+            mutable.update { it.copy(deviceId = null, status = "Connection not started") }
+            showError("Unable to keep the sensor connected in the background: ${e.message}", e)
+            return
+        }
         scope.launch {
             connectionTimeout?.cancel()
             connectionTimeout = scope.launch {
@@ -228,7 +239,7 @@ class PolarEngine(private val context: Context) {
             attempt("Connection failed") { sdk().connectToDevice(id) }
             if (state.value.error != null) {
                 connectionTimeout?.cancel()
-                mutable.update { it.copy(deviceId = null) }
+                clearConnection()
             }
         }
     }
@@ -302,7 +313,7 @@ class PolarEngine(private val context: Context) {
                         ecgActive = true
                         updateReady()
                         samples.forEach { ecgWindow += it }
-                        val cutoff = samples.last().sensorNs - 8_000_000_000L
+                        val cutoff = samples.last().sensorNs - ECG_PREVIEW_WINDOW_NS
                         while (ecgWindow.isNotEmpty() && ecgWindow.first().sensorNs < cutoff) ecgWindow.removeFirst()
                         sessionLock.withLock {
                             sessionId?.let { store.saveEcg(it, SystemClock.elapsedRealtime() - sessionStart, samples) }
@@ -342,7 +353,8 @@ class PolarEngine(private val context: Context) {
         if (state.value.busy || state.value.recording) return
         mutable.update { it.copy(busy = true) }
         try {
-            ContextCompat.startForegroundService(context, Intent(context, RecordingService::class.java))
+            ContextCompat.startForegroundService(context, Intent(context, RecordingService::class.java)
+                .setAction(RecordingService.START_RECORDING))
         } catch (e: Exception) {
             mutable.update { it.copy(busy = false) }
             showError("Unable to start recording service: ${e.message}", e)
@@ -363,15 +375,14 @@ class PolarEngine(private val context: Context) {
                     sessionId = null
                     mutable.update { current -> current.copy(recording = false, elapsedMs = duration) }
                     refreshHistory()
-                    mutable.update { current -> current.copy(report = current.sessions.firstOrNull { s -> s.id == it }) }
+                    showReport(state.value.sessions.firstOrNull { s -> s.id == it })
                 }
             }
         }
         // A storage error must stop capture; the journal recovers unfinished sessions next launch.
         sessionId = null
         mutable.update { it.copy(recording = false, busy = false) }
-        if (!foregroundVisible) clearConnection()
-        context.stopService(Intent(context, RecordingService::class.java))
+        if (state.value.deviceId == null) context.stopService(Intent(context, RecordingService::class.java))
     }
 
     fun disconnect() {
@@ -405,6 +416,7 @@ class PolarEngine(private val context: Context) {
         rrWindow.clear()
         hrWindow.clear()
         ecgWindow.clear()
+        context.stopService(Intent(context, RecordingService::class.java))
         if (id != null) {
             try { api?.disconnectFromDevice(id) }
             catch (e: Exception) {
@@ -414,7 +426,75 @@ class PolarEngine(private val context: Context) {
         }
     }
 
-    fun showReport(report: SessionSummary?) { mutable.update { it.copy(report = report) } }
+    fun backgroundServiceStopped() {
+        if (state.value.deviceId != null || state.value.recording) scope.launch {
+            fail("Background connection service stopped. Capture was interrupted; reconnect to start a new session.")
+        }
+    }
+
+    fun markEvent() {
+        scope.launch {
+            attempt("Unable to add event marker") {
+                sessionLock.withLock {
+                    store.addMarker(checkNotNull(sessionId) { "Start a session before adding a marker" })
+                    android.widget.Toast.makeText(context, "Event marked", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun showReport(report: SessionSummary?) {
+        reviewJob?.cancel()
+        seekJob?.cancel()
+        mutable.update { it.copy(report = report, review = report?.let { SessionReview() }) }
+        if (report != null) reviewJob = scope.launch {
+            try {
+                val range = store.ecgRange(report.id)
+                val samples = if (range == null) emptyList() else store.readEcg(report.id, range.firstNs, range.firstNs + ECG_PREVIEW_WINDOW_NS)
+                val events = store.events(report.id)
+                mutable.update {
+                    if (it.report?.id == report.id) it.copy(review = SessionReview(
+                        range, samples, events = events, loading = false, analyzing = true)) else it
+                }
+                store.analyze(report.id, report.sampleRate)
+                val analyzedEvents = store.events(report.id)
+                refreshHistory()
+                mutable.update {
+                    if (it.report?.id == report.id) it.copy(
+                        report = it.sessions.firstOrNull { summary -> summary.id == report.id } ?: report,
+                        review = it.review?.copy(events = analyzedEvents, analysisComplete = true, analyzing = false),
+                    ) else it
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutable.update { if (it.report?.id == report.id) it.copy(review = it.review?.copy(loading = false, analyzing = false)) else it }
+                showError("Unable to review this recording: ${e.message}", e)
+            }
+        }
+    }
+
+    fun seekReport(positionNs: Long, spanNs: Long) {
+        seekJob?.cancel()
+        seekJob = scope.launch {
+            try {
+                val current = state.value
+                val report = checkNotNull(current.report) { "Open a session before seeking" }
+                val review = checkNotNull(current.review) { "Session review is not loaded" }
+                val range = checkNotNull(review.range) { "No recorded ECG is available" }
+                require(spanNs > 0) { "ECG window duration must be positive" }
+                val position = positionNs.coerceIn(0, (range.lastNs - range.firstNs - spanNs).coerceAtLeast(0))
+                mutable.update { it.copy(review = review.copy(positionNs = position, spanNs = spanNs, samples = emptyList(), loading = true)) }
+                val samples = store.readEcg(report.id, range.firstNs + position, range.firstNs + position + spanNs)
+                mutable.update {
+                    if (it.report?.id == report.id) it.copy(review = it.review?.copy(samples = samples, loading = false)) else it
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutable.update { it.copy(review = it.review?.copy(loading = false)) }
+                showError("Unable to load this ECG window: ${e.message}", e)
+            }
+        }
+    }
     fun clearError() { mutable.update { it.copy(error = null) } }
     fun showError(message: String, e: Exception? = null) {
         Log.e("PolarPaper", message, e)
@@ -426,8 +506,11 @@ class PolarEngine(private val context: Context) {
                 store.delete(id)
                 refreshHistory()
                 mutable.update { it.copy(report = null) }
-                val cached = java.io.File(java.io.File(context.cacheDir, "reports"), "polar-session-$id.zip")
-                check(!cached.exists() || cached.delete()) { "Session deleted, but cached export could not be removed" }
+                showReport(null)
+                listOf("zip", "pdf", "edf", "ecg.csv", "rr.csv", "hr.csv").forEach { extension ->
+                    val cached = java.io.File(java.io.File(context.cacheDir, "reports"), "polar-session-$id.$extension")
+                    check(!cached.exists() || cached.delete()) { "Session deleted, but cached $extension export could not be removed" }
+                }
             }
         }
     }

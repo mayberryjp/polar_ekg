@@ -1,7 +1,10 @@
 <resources>
-    <style name="Theme.PolarPaper" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.PolarPaper" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#006C67</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#0D1419</item>
+        <item name="android:statusBarColor">#0D1419</item>
+        <item name="android:navigationBarColor">#0D1419</item>
+        <item name="android:colorAccent">#80E1D2</item>
     </style>
 </resources>

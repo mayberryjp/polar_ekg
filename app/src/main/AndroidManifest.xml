@@ -23,7 +23,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".RecordingService" android:exported="false"
+        <service android:name=".RecordingService" android:exported="false" android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.reports"

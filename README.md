@@ -1,7 +1,7 @@
 # Polar Paper
 
-Native Android app for a **Polar H10**: scrolling ECG paper, live HRV, and local
-session recordings with consolidated reports. **Wellness/research only, not a
+Dark, paper-first Android app for a **Polar H10**: live ECG/HRV, background capture,
+full-session paper review, and local recordings. **Wellness/research only, not a
 diagnostic device.** A chest strap does not replace a clinical multi-lead ECG.
 
 ## Install and use
@@ -13,13 +13,17 @@ diagnostic device.** A chest strap does not replace a clinical multi-lead ECG.
    apps; enable the H10's two-Bluetooth-connections setting in Polar Flow if needed.
 3. Grant Nearby devices permissions (Location permission/services on Android 11
    and earlier). Notification permission is recommended for background control.
-4. Tap **Find H10**, then your sensor, or enter its printed hexadecimal device ID.
-5. Wait for live ECG and contact; tap **Start session**. **Finish & save report**
-   opens the consolidated report. A foreground notification keeps recording with
-   the screen off and offers **Stop & save**.
-6. Saved sessions are under **Sessions**. Export a ZIP to a chosen folder or share
-   it. ZIP includes `report.txt`, `metrics.json`, `ecg.csv`, `rr.csv`, and `hr.csv`.
-   Export files are not encrypted. Share only with trusted recipients.
+4. Tap **Find H10**, then **Scan** and your sensor, or enter its printed
+   hexadecimal device ID. Connection controls stay in this sheet; use **Sensor**
+   to check battery or disconnect after connecting. The live connection continues
+   in the background with an ongoing notification, even before recording starts.
+5. Wait for live ECG and contact; tap **Start session**. **Finish & save**
+   opens paper review. **Mark event** bookmarks the latest saved ECG sample.
+   The notification offers **Stop & save** and **Mark event** with the screen off.
+6. Saved sessions are under **Sessions**. **Export** offers a **PDF** report or
+   **EDF+** waveform, with save/share actions. Optional raw ECG/RR/HR CSV exports
+   remain available under **Raw ECG / RR / HR CSV**. No ZIP is created.
+   Files are not encrypted. Share only with trusted recipients.
 
 Data stays in the app's private local SQLite database. No accounts, analytics,
 cloud sync, or network permission. Android backup is disabled. Delete individual
@@ -27,10 +31,132 @@ sessions in their reports; uninstalling removes all local sessions. Exports save
 outside the app must be deleted separately. Export important sessions before
 uninstalling. Keep the signing key to install future updates without data loss.
 
+The dark live screen keeps paper, heart rate, recording status, and primary
+controls visible without scrolling. **Details** opens metrics and guidance;
+**Sessions** opens recordings. Finishing a recording does not disconnect the
+sensor: use **Sensor > Disconnect** or the notification's **Disconnect** action.
+
+## Review a recording
+
+* **Paper** is the default, not a text report. Swipe horizontally, drag the
+  timeline, or use **Earlier / Later** to read any part of the stored recording.
+  Windows are queried from SQLite rather than loading an entire recording into RAM.
+* **Events** lists manual markers and experimental review flags. Tap one to
+  center the paper on it; **Before / During / After** opens surrounding ECG.
+  Amber shading identifies the selected event. Context is limited at the start
+  and end of a capture. Events reference the original ECG, not duplicate images.
+* **Details** contains the compact session metrics, age-reference information,
+  methodology, and deletion. In short/landscape windows, metadata and Export move
+  here to leave room for the waveform.
+* Existing recordings are preserved by the version-1 to version-2 database
+  migration. Their event analysis runs when opened for review.
+
+## Event review: not clinically validated
+
+**Do not use these flags to diagnose or rule out an arrhythmia.** A lack of flags
+is not a finding of normal rhythm. No clinical detector certification, sensitivity,
+specificity, PAC/PVC classification, or AF diagnosis is claimed.
+
+The QRS front end is inspired by
+[Pan and Tompkins (1985)](https://doi.org/10.1109/TBME.1985.325532):
+sample-rate-aware 5-18 Hz filtering, slope energy, 150 ms integration, adaptive
+signal/noise thresholds, a 200 ms refractory period, T-wave rejection, and
+missed-peak search-back. This adaptation is **not the original validated
+implementation**. Motion, low-amplitude signals, unusual morphology, and missed
+or extra detections can invalidate its results. Gaps over 30 ms and large
+out-of-range samples break analysis continuity.
+
+Separate, unvalidated RR-pattern rules flag:
+
+* Short/long pairs compatible with a premature-beat pattern: deviation exceeding
+  both 20% of a recent RR median and 3.5 median absolute deviations, with a
+  compensating long interval. This does not distinguish PAC, PVC, or artifact.
+* Detected-beat intervals of at least two seconds; these may be missed detections,
+  not pauses.
+* At least 30 seconds of substantial RR irregularity, or sustained detected
+  rates above 120 / below 45 bpm. Exercise, fitness, breathing, and artifact can
+  explain flags. These are review thresholds, not medical normal limits.
+
+Nearby same-kind flags are grouped into episodes. Counts describe grouped rule
+matches, not a clinical ectopic burden. The detector never modifies saved ECG or
+silently corrects the SDK RR used for HRV. Manual markers remain after analysis
+and re-opening. Published beat/artifact classification work, such as
+[Lipponen and Tarvainen (2019)](https://pubmed.ncbi.nlm.nih.gov/31314618/),
+does not validate this application's independent rules.
+
+## Reference information
+
+**Age reference data** shows RMSSD and SDNN population **mean +/- standard
+deviation**, by age band and female/male study group, from
+[Voss et al. (2015), Tables 5 and 7](https://doi.org/10.1371/journal.pone.0118308).
+These descriptive values are not normal/abnormal cutoffs or a score for the
+current session. No unsupported age extrapolation is supplied.
+
+The source studied 1,906 healthy adults aged 25-74 using five-minute supine ECG
+after 5-10 minutes of rest, visual inspection, and ectopic/artifact correction.
+The app's 60-second or whole-session, bounds-screened RR is not equivalent.
+pNN50 references are omitted because the source's normalization differs.
+Age/study-group selections are screen-local, not stored in sessions or exports.
+
+## Sharing formats
+
+* **PDF**: a short summary, beginning/end strips, and a before/during/after page
+  for each review event. This is not a full-paper dump of an hours-long recording.
+  PDFs use a light grid for printing, independent of the app's dark theme.
+* **EDF+ (`.edf`)**: complete ECG and timestamped review-event annotations using
+  the [EDF+ specification](https://www.edfplus.info/specs/edfplus.html).
+  Discontinuous **EDF+D**, single-sample records preserve every saved sample and
+  actual packet gaps without inventing zero-filled ECG. Use a reader that supports
+  EDF+D, such as [EDFbrowser](https://www.teuniz.net/edfbrowser/); not all EDF readers
+  support discontinuities or subsecond records. Hospital-system compatibility
+  is not guaranteed; a particular system may require DICOM or SCP-ECG instead.
+* EDF uses 16-bit digital samples with declared microvolt scaling. Values inside
+  the default signed-16-bit microvolt range are exact; a larger captured range
+  requires quantization. The header's nominal sample period is rounded down to
+  fit EDF's eight-character field (about 1 ppm at 130 Hz); annotation onsets retain
+  nanosecond-relative sample timing. The recording identifier retains the original
+  sensor timestamp origin. Wall-clock start is approximate, not a synchronized
+  clinical acquisition clock. Non-increasing acquisition timestamps stop analysis
+  and EDF+ export instead of being silently reordered.
+* **Raw CSV**, behind the extra export action: original ECG nanoseconds since
+  2000-01-01 and integer microvolts, SDK RR/contact/break information, or HR/contact.
+  Use the RR CSV, not ECG peak estimates, to reproduce the app's HRV calculations.
+  CSV files are separate, not bundled. EDF+ does not contain the raw SDK RR/HR series.
+
+## Try it without an H10
+
+Tap **Try demo** on the live screen for an animated, clearly labeled **simulated
+72 bpm** trace. No Bluetooth permissions or sensor are needed. Demo cannot record,
+does not create sessions, and stops animating when the app is in the background.
+Tap **Exit demo** to return to the real-sensor controls.
+
+For a quick edit/run loop, open this folder in **Android Studio**, let Gradle
+sync, create an Android 8.0+ phone in **Device Manager**, and run the **app**
+configuration. Tap **Try demo**, edit the Compose UI, and use **Apply Changes**
+or Run again. Prefer an emulator for development: debug/release signing keys may
+differ. Do not uninstall a recording app to resolve a signing conflict without
+first exporting important sessions.
+
+With JDK 21, the Android SDK, and an emulator or USB-debugging phone connected,
+these PowerShell commands build, install, and launch the app from this folder:
+
+```powershell
+.\gradlew.bat installDebug; if ($LASTEXITCODE -eq 0) { & "$env:ANDROID_HOME\platform-tools\adb.exe" shell am start -W -n io.github.mayberryjp.polarpaper/.MainActivity }
+```
+
+Set `ANDROID_HOME` to your SDK directory (Android Studio shows it in SDK Manager).
+Then tap **Try demo**. This is a native Android app, not a browser/dev-server app.
+The main layout is in [MainActivity.kt](app/src/main/java/io/github/mayberryjp/polarpaper/MainActivity.kt),
+the expanding paper renderer in [EcgPaper.kt](app/src/main/java/io/github/mayberryjp/polarpaper/EcgPaper.kt),
+and the synthetic waveform in [DemoEcg.kt](app/src/main/java/io/github/mayberryjp/polarpaper/DemoEcg.kt).
+The saved-paper layout also has a **Dark saved-paper review** Compose preview in
+[SessionReviewScreen.kt](app/src/main/java/io/github/mayberryjp/polarpaper/SessionReviewScreen.kt);
+use it to edit the finished-session layout without a sensor or saved recording.
+
 ## Metrics and paper
 
 * Instant HR comes from the H10, not a home-grown ECG peak detector.
-* Live cards show a **trailing 60-second** window. Reports/session-so-far use
+* Live cards under **Details** show a **trailing 60-second** window. Reports/session-so-far use
   **the entire recorded session**. Min/max/mean HR use contact-valid received
   readings (mean is not time-weighted).
 * **HRV = RMSSD**: square root of mean squared successive RR differences.
@@ -40,7 +166,8 @@ uninstalling. Keep the signing key to install future updates without data loss.
   **strictly greater than 50 ms**, denominator the available pair count.
 * RR intervals use the SDK's `rrsMs`. Accept 250-2000 ms with skin contact. HR
   accepts 1-240 bpm with contact. Rejects and gaps >5 seconds break adjacency.
-  Missing RR also breaks adjacency. No ectopic detection or interpolation:
+  Missing RR also breaks adjacency. No ectopic correction or interpolation is
+  applied to these HRV inputs:
   these are bounds-screened RR estimates, not clinically validated NN metrics.
 * Insufficient data shows `--`, not zero. Short-term HRV is best compared over at
   least five minutes at rest, with similar posture/breathing. Motion/arrhythmia
@@ -48,8 +175,12 @@ uninstalling. Keep the signing key to install future updates without data loss.
 * H10 ECG normally streams at **130 Hz**, voltage in **microvolts**. The app queries
   supported settings, uses actual sample timestamps, and does not connect gaps
   larger than 30 ms on paper. A schematic grid uses 4 dp/mm, **25 mm/s and
-  10 mm/mV**, plus a 1 mV calibration pulse. This is not a physical screen-size
-  calibration. The visible time span depends on screen width.
+  10 mm/mV**, plus a 1 mV calibration pulse per strip. Paper fills the available
+  screen space and wraps into up to four consecutive strips, oldest at the top
+  and newest at the bottom right. Live preview retains 30 seconds; saved-paper
+  review queries windows from the entire stored capture.
+  This is not a physical screen-size calibration. The visible time span depends
+  on screen width and height; raw recording is unaffected.
 * Raw ECG CSV retains SDK nanoseconds since **2000-01-01**, plus time relative to
   the first saved ECG sample. RR times are reconstructed from packet arrival;
   they are not ECG-synchronized R-peak locations.
@@ -59,8 +190,12 @@ No silent auto-reconnect or joining data across separate captures. On process
 termination, committed samples remain and the next app launch marks the session
 interrupted. OS force-stop/power loss may lose the last in-flight transaction.
 Normal finish waits for writes before reporting. Storage failures are surfaced.
-Live preview disconnects when the app leaves the foreground without an active
-recording, to avoid holding the sensor and draining its battery unnecessarily.
+Both live streaming and recording use a connected-device foreground service and
+a renewed partial wake lock, and continue when switching apps or turning the
+screen off. An ongoing notification distinguishes **not saving** from recording.
+This uses battery: disconnect when finished. Android force-stop, explicit system
+Stop, process death, or vendor battery restrictions can still stop capture.
+Interrupted captures are not silently reconnected or stitched together.
 
 ## Build
 
@@ -71,7 +206,7 @@ supports the SDK/app's Kotlin 2.3 metadata.
 Windows:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug;
 .\gradlew.bat connectedDebugAndroidTest # running emulator/device required
 ```
 
@@ -85,8 +220,9 @@ unsigned unless the `SIGNING_*` environment variables below are configured.
 pull requests, version tags, and manual dispatch:
 
 * Unit tests, Android lint, debug APK artifact, and test reports.
-* Android 35 emulator tests: launch UI, SQLite round-trip, metrics consistency,
-  ZIP/JSON/CSV shape, interrupted-session recovery, and deletion.
+* Android 35 emulator tests: paper-first UI, seeking and event context, SQLite
+  migration/round-trip, metrics consistency, PDF rendering, EDF/CSV shape,
+  interrupted-session recovery, and deletion.
 * Trusted pushes/manual runs build a **signed release APK**, verify its signature,
   and upload `polar-paper-signed` including a checksum/certificate.
 * A `v*` tag publishes those files to GitHub Releases **only after both jobs pass**.
@@ -123,6 +259,22 @@ check a physical H10 on your phone: permissions denied/granted, sensor discovery
 130 Hz ECG/calibration, contact loss, background/screen-off recording, Bluetooth
 loss, session report vs exported RR, and an APK update retaining saved sessions.
 Battery optimizers and vendor Bluetooth stacks can still interrupt recording.
+Synthetic QRS/rhythm tests, export-format tests, or any annotated-dataset checks
+are engineering checks, **not clinical validation** of this H10 application.
+An engineering spot check of the actual Kotlin QRS front end on the first five
+minutes of [MIT-BIH Arrhythmia Database](https://physionet.org/content/mitdb/1.0.0/)
+records 100, 101, 103, 105, and 106 (first channel, resampled 360 to 130 Hz using
+polyphase resampling, WFDB one-to-one matching within 150 ms) yielded 1,814 matched,
+2 extra, and 2 missed peaks. This limited QRS-localization check does **not** measure
+ectopic/AF diagnostic accuracy, validate HRV references, or represent a clinical
+study of the Polar H10 app.
+
+Design references reviewed: store screenshots of
+[ECG Analysis for Polar H10](https://play.google.com/store/apps/details?id=com.biosignalssolutions.polarh10ecganalysis)
+(event-centered strips/navigation) and
+[Polar Sensor Logger](https://play.google.com/store/apps/details?id=com.j_ware.polarsensorlogger)
+(separate setup/graph workflows and manual markers). This app uses its own dark,
+paper-first layout rather than copying their screens or stacking all charts.
 
 ## Dependency notice
 
