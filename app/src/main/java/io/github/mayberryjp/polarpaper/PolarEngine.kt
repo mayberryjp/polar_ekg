@@ -393,7 +393,7 @@ class PolarEngine(private val context: Context) {
     }
 
     private suspend fun fail(message: String, cause: Exception? = null) {
-        Log.e("PolarPaper", message, cause)
+        Log.e("PolarEKG", message, cause)
         mutable.update { it.copy(error = message, ready = false, status = "Disconnected - reconnect to retry") }
         if (state.value.recording) endSession("Interrupted: $message")
         clearConnection()
@@ -420,7 +420,7 @@ class PolarEngine(private val context: Context) {
         if (id != null) {
             try { api?.disconnectFromDevice(id) }
             catch (e: Exception) {
-                Log.e("PolarPaper", "Disconnect failed", e)
+                Log.e("PolarEKG", "Disconnect failed", e)
                 mutable.update { it.copy(error = "Bluetooth disconnect failed: ${e.message}") }
             }
         }
@@ -497,7 +497,7 @@ class PolarEngine(private val context: Context) {
     }
     fun clearError() { mutable.update { it.copy(error = null) } }
     fun showError(message: String, e: Exception? = null) {
-        Log.e("PolarPaper", message, e)
+        Log.e("PolarEKG", message, e)
         mutable.update { it.copy(error = message) }
     }
     fun deleteSession(id: Long) {

@@ -44,7 +44,7 @@ jobs:
       - name: Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: polar-paper-debug
+          name: polar-ekg-debug
           path: app/build/outputs/apk/debug/*.apk
       - name: Prepare release signing
         if: github.event_name != 'pull_request'
@@ -78,14 +78,14 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/polar-paper.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/polar-paper.apk > dist/signing-certificate.txt
-          (cd dist && sha256sum polar-paper.apk > SHA256SUMS)
+          cp app/build/outputs/apk/release/app-release.apk dist/polar-ekg.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/polar-ekg.apk > dist/signing-certificate.txt
+          (cd dist && sha256sum polar-ekg.apk > SHA256SUMS)
       - name: Signed APK
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: polar-paper-signed
+          name: polar-ekg-signed
           path: dist/
           if-no-files-found: error
       - name: Remove signing material
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: polar-paper-signed
+          name: polar-ekg-signed
           path: dist
       - name: Publish GitHub Release
         env:
@@ -143,5 +143,5 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release create "$RELEASE_TAG" dist/* --verify-tag \
-            --title "Polar Paper $RELEASE_TAG" \
-            --notes "Signed Android APK (Android 8+). Download polar-paper.apk, permit installation from this source, and install. SHA256SUMS and signing-certificate.txt verify the download. Wellness/research only; not a diagnostic device."
+            --title "Polar EKG $RELEASE_TAG" \
+            --notes "Signed Android APK (Android 8+). Download polar-ekg.apk, permit installation from this source, and install. SHA256SUMS and signing-certificate.txt verify the download. Wellness/research only; not a diagnostic device."

@@ -1,4 +1,4 @@
-# Polar Paper
+# Polar EKG
 
 Dark, paper-first Android app for a **Polar H10**: live ECG/HRV, background capture,
 full-session paper review, and local recordings. **Wellness/research only, not a
@@ -6,9 +6,13 @@ diagnostic device.** A chest strap does not replace a clinical multi-lead ECG.
 
 ## Install and use
 
-1. Download `polar-paper.apk` from [Releases](https://github.com/mayberryjp/polar_ekg/releases).
-   Android **8.0+** is required. Allow installation from your browser/file manager.
-   Optional: check the release's SHA256SUMS and signing-certificate.txt.
+1. For the latest build, open [Android APK builds](https://github.com/mayberryjp/polar_ekg/actions/workflows/android.yml),
+   choose the latest successful **main** run, and download **polar-ekg-signed**
+   under **Artifacts** (GitHub sign-in required). Extract the archive and install
+   **polar-ekg.apk**. Android **8.0+** is required; allow installation from your
+   browser/file manager when prompted. The archive also contains `SHA256SUMS` and
+   `signing-certificate.txt` for verification. Tagged releases, when published,
+   provide standalone APKs under [Releases](https://github.com/mayberryjp/polar_ekg/releases).
 2. Wear an H10 with wet strap electrodes. Enable Bluetooth. Close other sensor
    apps; enable the H10's two-Bluetooth-connections setting in Polar Flow if needed.
 3. Grant Nearby devices permissions (Location permission/services on Android 11
@@ -30,6 +34,12 @@ cloud sync, or network permission. Android backup is disabled. Delete individual
 sessions in their reports; uninstalling removes all local sessions. Exports saved
 outside the app must be deleted separately. Export important sessions before
 uninstalling. Keep the signing key to install future updates without data loss.
+
+The Android application ID, source package, launcher component, and session
+database keep their existing technical identifiers. In particular,
+`io.github.mayberryjp.polarpaper` is intentionally unchanged so Polar EKG updates
+the existing app instead of installing a separate app. Install updates over the
+existing copy; do not uninstall to apply the rename. The signing key must match.
 
 The dark live screen keeps paper, heart rate, recording status, and primary
 controls visible without scrolling. **Details** opens metrics and guidance;
@@ -224,7 +234,7 @@ pull requests, version tags, and manual dispatch:
   migration/round-trip, metrics consistency, PDF rendering, EDF/CSV shape,
   interrupted-session recovery, and deletion.
 * Trusted pushes/manual runs build a **signed release APK**, verify its signature,
-  and upload `polar-paper-signed` including a checksum/certificate.
+  and upload `polar-ekg-signed` containing `polar-ekg.apk` and its checksum/certificate.
 * A `v*` tag publishes those files to GitHub Releases **only after both jobs pass**.
   Installation is sideloading; this does not publish to Google Play or remotely
   install on a phone. Fork PRs never receive signing secrets.

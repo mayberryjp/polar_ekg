@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingExport = savedInstanceState?.getString("pendingExport")?.let(::File)
         setContent {
-            PolarPaperTheme {
+            PolarEkgTheme {
                 val state by engine.state.collectAsStateWithLifecycle()
                 PolarScreen(state, engine,
                     onScan = { withBluetooth { engine.scanDevices() } },
@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun PolarPaperTheme(content: @Composable () -> Unit) {
+fun PolarEkgTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF80E1D2), onPrimary = Color(0xFF003731),
         primaryContainer = Color(0xFF21413F), onPrimaryContainer = Color(0xFFA8F2E3),
@@ -214,7 +214,7 @@ fun PolarScreen(
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("POLAR PAPER", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                Text("POLAR EKG", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary)
                 val viewingLive = tab == 0 && state.report == null
                 TextButton(onClick = { tab = if (viewingLive) 1 else 0; engine.showReport(null) }) {

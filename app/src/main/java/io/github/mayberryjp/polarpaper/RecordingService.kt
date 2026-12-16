@@ -50,7 +50,7 @@ class RecordingService : Service() {
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0)
         if (observer == null) {
             wakeLock = getSystemService(PowerManager::class.java).newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK, "PolarPaper:Connected"
+                PowerManager.PARTIAL_WAKE_LOCK, "PolarEKG:Connected"
             ).apply { setReferenceCounted(false); acquire(10 * 60 * 1000L) }
             observer = scope.launch {
                 try {
@@ -98,7 +98,7 @@ class RecordingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = NotificationCompat.Builder(this, "recording")
             .setSmallIcon(R.drawable.ic_heart)
-            .setContentTitle(if (recording) "Polar Paper - recording" else "Polar Paper - sensor connected")
+            .setContentTitle(if (recording) "Polar EKG - recording" else "Polar EKG - sensor connected")
             .setContentText(if (recording) "Saving ECG and RR locally, including with the screen off."
                 else "Live ECG continues in the background. Not saving a session.")
             .setContentIntent(open)

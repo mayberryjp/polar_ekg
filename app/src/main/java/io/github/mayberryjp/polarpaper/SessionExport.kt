@@ -122,7 +122,7 @@ internal fun writeSessionPdf(
             drawPdfStrip(canvas, samples(from, from + spanNs), from, top, 125f, event)
         }
         val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-        var y = text(page.canvas, "POLAR PAPER  |  SESSION SUMMARY", 45f, 18f)
+        var y = text(page.canvas, "POLAR EKG  |  SESSION SUMMARY", 45f, 18f)
         y = text(page.canvas, "${dateText(summary.startedMs)}  |  ${durationText(summary.durationMs)}  |  ${summary.status}", y)
         y = text(page.canvas, "Polar H10 ${summary.device}  |  ${summary.sampleRate} Hz  |  ${summary.ecgSamples} ECG samples", y)
         y += 12

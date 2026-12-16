@@ -15,5 +15,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "PolarPaper"
+rootProject.name = "PolarEKG"
 include(":app")

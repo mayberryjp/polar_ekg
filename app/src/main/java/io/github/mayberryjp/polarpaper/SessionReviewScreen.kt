@@ -184,7 +184,7 @@ private fun ReviewPaper(
 @Composable
 private fun SessionReviewPreview() {
     val samples = remember { demoEcg(30_000_000_000L) }
-    PolarPaperTheme {
+    PolarEkgTheme {
         Surface {
             SessionReviewScreen(
                 SessionSummary(0, 0, 30_000, "SIMULATED", 130, "Sample - simulated", samples.size.toLong(), Metrics(), 1, 36),

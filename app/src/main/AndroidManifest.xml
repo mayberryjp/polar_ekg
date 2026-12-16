@@ -15,7 +15,7 @@
         android:allowBackup="false"
         android:label="@string/app_name"
         android:icon="@drawable/ic_heart"
-        android:theme="@style/Theme.PolarPaper"
+        android:theme="@style/Theme.PolarEkg"
         android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

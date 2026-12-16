@@ -23,7 +23,7 @@ class AppTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun homeScreenStartsWithoutBluetoothPermissions() {
-        compose.onNodeWithText("POLAR PAPER").assertIsDisplayed()
+        compose.onNodeWithText("POLAR EKG").assertIsDisplayed()
         compose.onNodeWithText("Find H10").assertIsDisplayed()
         val paper = compose.onNodeWithTag("ecg-paper").getUnclippedBoundsInRoot()
         val screen = compose.onRoot().getUnclippedBoundsInRoot()
@@ -170,7 +170,7 @@ class AppTest {
             compose.waitUntil(20_000) { engine.state.value.review?.analysisComplete == true && engine.state.value.review?.loading == false }
             compose.onNodeWithTag("recorded-ecg-paper").assertIsDisplayed()
             compose.onNodeWithText("Research only - rhythm review not clinically validated.").assertIsDisplayed()
-            compose.onNodeWithText("POLAR PAPER - SESSION REPORT", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("POLAR EKG - SESSION REPORT", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Later").performClick()
             compose.waitUntil(10_000) { (engine.state.value.review?.positionNs ?: 0) > 0 }
             compose.onNodeWithText("Earlier").performClick()
