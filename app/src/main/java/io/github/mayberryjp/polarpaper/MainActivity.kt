@@ -195,7 +195,7 @@ fun PolarEkgTheme(content: @Composable () -> Unit) {
     ), content = content)
 }
 
-private enum class LivePanel { Connection, Details }
+private enum class LivePanel { Connection, Details, Rhythm }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,16 +209,27 @@ fun PolarScreen(
     var rawExports by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf<LivePanel?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var help by rememberSaveable { mutableStateOf(false) }
     var demo by rememberSaveable { mutableStateOf(false) }
     val demoActive = demo && state.deviceId == null && !state.recording && !state.busy
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("POLAR EKG", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary)
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val viewingLive = tab == 0 && state.report == null
                 TextButton(onClick = { tab = if (viewingLive) 1 else 0; engine.showReport(null) }) {
                     Text(if (viewingLive) "Sessions" else "Live ECG")
+                }
+                Box {
+                    TextButton(onClick = { menu = true }) { Text("Menu") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; settings = true },
+                            enabled = !state.savingProfile)
+                        DropdownMenuItem(text = { Text("Help") }, onClick = { menu = false; help = true })
+                    }
                 }
             }
             if (panel == null) state.error?.let { ErrorNotice(it, engine::clearError) }
@@ -228,12 +239,12 @@ fun PolarScreen(
                     exporting = exporting, onSeek = engine::seekReport,
                     onExport = { showExport = true }, onDelete = { confirmDelete = true },
                     onRetry = { engine.showReport(report) },
-                    onBack = { engine.showReport(null); tab = 1 })
+                    onBack = { engine.showReport(null); tab = 1 },
+                    profile = state.profile, onSettings = { settings = true })
             } else if (tab == 1) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item { Text("Sessions", style = MaterialTheme.typography.headlineSmall) }
-                    item { Text("Saved on this phone. Export recordings you want to keep.", style = MaterialTheme.typography.bodySmall) }
                     if (state.sessions.isEmpty()) item { Text("No completed sessions yet.") }
                     items(state.sessions, key = { it.id }) { session ->
                             OutlinedCard(onClick = { engine.showReport(session) }, modifier = Modifier.fillMaxWidth()) {
@@ -261,7 +272,11 @@ fun PolarScreen(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (panel == LivePanel.Connection) "Polar H10" else "Details",
+                    Text(when (panel) {
+                        LivePanel.Connection -> "Polar H10"
+                        LivePanel.Rhythm -> "Live rhythm"
+                        else -> "Details"
+                    },
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                     TextButton(onClick = { panel = null }) { Text("Done") }
                 }
@@ -269,8 +284,6 @@ fun PolarScreen(
                 if (panel == LivePanel.Connection) {
                     Text(state.status)
                     if (state.deviceId == null) {
-                        Text("Wear the strap with wet electrodes and close other apps using the H10. Scanning lasts 15 seconds.",
-                            style = MaterialTheme.typography.bodySmall)
                         Button(onClick = if (state.scanning) engine::stopScan else onScan) {
                             Text(if (state.scanning) "Stop scan" else "Scan")
                         }
@@ -293,26 +306,23 @@ fun PolarScreen(
                             Text(if (state.recording) "Disconnect & end session" else "Disconnect")
                         }
                     }
+                } else if (panel == LivePanel.Rhythm) {
+                    LiveRhythmPanel(state.liveRhythm)
                 } else {
                     if (demoActive) {
                         Text("Demo - simulated")
-                        Text("Synthetic 72 bpm ECG for trying the layout. No Bluetooth, recording, or saved health data.")
                     } else {
-                        Text(state.status)
-                        Text("ECG ${state.sampleRate} Hz  |  Battery ${state.battery?.let { "$it%" } ?: "--"}")
-                        MetricCards(state.rolling, "Live trailing 60 seconds")
-                        if (state.recording) MetricCards(state.total, "Session so far")
+                        val rhythm = state.liveRhythm?.analysis
+                        MetricCards(state.rolling, "Last 60 seconds", profile = state.profile,
+                            rhythm = rhythm?.let { rhythmCounts(it.events, it.beats.size) },
+                            onRhythm = { panel = LivePanel.Rhythm }, onSettings = { settings = true })
+                        TextButton(onClick = { panel = LivePanel.Rhythm }) {
+                            Text("View rhythm beats")
+                        }
+                        Text(rhythm?.let { "${qrsCountLabel(it.beats.size)} | ${state.sampleRate} Hz" } ?: "Waiting for ECG",
+                            style = MaterialTheme.typography.labelSmall)
                     }
-                    HrvReferenceButton()
-                    Text("Paper wraps into consecutive strips, oldest at the top and newest at the bottom right. " +
-                        "Schematic grid: 25 mm/s, 10 mm/mV, with a 1 mV calibration pulse per strip. Not a physical screen-size calibration.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("RMSSD = HRV; SDNN = sample RR standard deviation; pNN50 = adjacent RR changes >50 ms. " +
-                        "Bounds-screened RR estimates, not validated NN. Aim for 5 minutes at rest.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("The connected sensor stays active with the screen off. Use the notification to stop recording or disconnect. " +
-                        "Background streaming uses battery; Android force-stop cannot be overridden.", style = MaterialTheme.typography.bodySmall)
-                    Text("Wellness / research only. Not a medical diagnostic device.", style = MaterialTheme.typography.bodySmall)
+                    Text(RHYTHM_NOTICE, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -322,8 +332,7 @@ fun PolarScreen(
             text = {
                 Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("PDF: summary and event snapshots. EDF+: complete ECG with timestamps and event annotations. " +
-                        "Files contain health data and are not encrypted; share only with trusted recipients.")
+                    Text("PDF: report. EDF+: full ECG. Health data is not encrypted.")
                     val formats = if (rawExports) ReportFormat.entries else listOf(ReportFormat.PDF, ReportFormat.EDF)
                     formats.forEach { format ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -346,6 +355,9 @@ fun PolarScreen(
             confirmButton = { TextButton(onClick = { engine.deleteSession(state.report.id); confirmDelete = false }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     }
+    if (settings) ProfileSettingsDialog(state.profile, state.savingProfile,
+        onSave = { engine.saveProfile(it) { settings = false } }, onDismiss = { settings = false }, error = state.error)
+    if (help) MethodHelpDialog { help = false }
 }
 
 @Composable
@@ -386,7 +398,7 @@ private fun LivePaper(
             }
             TextButton(onClick = onDetails) { Text("Details") }
         }
-        EcgPaper(samples, Modifier.fillMaxWidth().weight(1f).testTag("ecg-paper"))
+        EcgPaper(samples, Modifier.fillMaxWidth().weight(1f).testTag("ecg-paper"), live = demo || state.signalFresh)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
@@ -407,7 +419,7 @@ private fun LivePaper(
                 }
             }
         }
-        Text("Wellness / research only. Not for diagnosis.", modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
+        Text("Not for diagnosis", modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
             style = MaterialTheme.typography.labelSmall)
     }
 }
@@ -426,35 +438,6 @@ private fun rememberDemoSamples(): List<EcgPoint> {
         }
     }
     return samples
-}
-
-@Composable
-fun MetricCards(metrics: Metrics, title: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        val values = listOf(
-            "HRV RMSSD" to "${metrics.rmssdMs.display()} ms",
-            "SDNN" to "${metrics.sdnnMs.display()} ms",
-            "pNN50" to "${metrics.pnn50Percent.display()} %",
-            "Min HR" to "${metrics.minHr ?: "--"} bpm",
-            "Max HR" to "${metrics.maxHr ?: "--"} bpm",
-            "Mean HR" to "${metrics.meanHr.display()} bpm",
-        )
-        values.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { (label, value) ->
-                    Card(Modifier.weight(1f)) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(label, style = MaterialTheme.typography.labelLarge)
-                            Text(value, style = MaterialTheme.typography.titleLarge)
-                        }
-                    }
-                }
-            }
-        }
-        Text("RR accepted: ${metrics.rrCount}  |  rejected: ${metrics.rejectedRr}  |  pairs: ${metrics.pairCount}",
-            style = MaterialTheme.typography.bodySmall)
-    }
 }
 
 fun dateText(ms: Long): String = DateTimeFormatter.ofPattern("MMM d, yyyy HH:mm:ss")

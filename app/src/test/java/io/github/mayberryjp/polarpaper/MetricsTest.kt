@@ -12,7 +12,8 @@ class MetricsTest {
         assertEquals(1025.0, m.meanRrMs!!, 1e-9)
         assertEquals(sqrt(12500.0 / 3), m.sdnnMs!!, 1e-9)
         assertEquals(sqrt(35000.0 / 3), m.rmssdMs!!, 1e-9)
-        assertEquals(200.0 / 3, m.pnn50Percent!!, 1e-9)
+        assertEquals(50.0, m.pnn50Percent!!, 1e-9)
+        assertEquals(100 * sqrt(12500.0 / 3) / 1025, m.cvRrPercent!!, 1e-9)
         assertEquals(3, m.pairCount)
     }
 
@@ -20,6 +21,7 @@ class MetricsTest {
         val a = MetricAccumulator()
         assertNull(a.snapshot().sdnnMs)
         assertNull(a.snapshot().meanHr)
+        assertNull(a.snapshot().cvRrPercent)
         a.addRr(800)
         assertNull(a.snapshot().rmssdMs)
         assertNull(a.snapshot().pnn50Percent)
@@ -45,6 +47,7 @@ class MetricsTest {
         repeat(5) { a.addRr(1000) }
         assertEquals(0.0, a.snapshot().sdnnMs!!, 0.0)
         assertEquals(0.0, a.snapshot().rmssdMs!!, 0.0)
+        assertEquals(0.0, a.snapshot().cvRrPercent!!, 0.0)
         val b = MetricAccumulator()
         listOf(249, 250, 2000, 2001).forEach { b.addRr(it) }
         assertEquals(2, b.snapshot().rrCount)
@@ -67,6 +70,20 @@ class MetricsTest {
         assertNull(m.rmssdMs)
         assertNull(m.minHr)
         assertEquals(0, windowMetrics(rr, emptyList(), 122_000).rrCount)
+    }
+
+    @Test fun pnn50UsesAcceptedRrDenominatorWithoutInventingPairsAcrossGaps() {
+        val accumulator = MetricAccumulator()
+        accumulator.addRr(1000)
+        accumulator.addRr(1100)
+        accumulator.addRr(700, breakBefore = true)
+        accumulator.addRr(750)
+        accumulator.addRr(10)
+        accumulator.addRr(900)
+        val metrics = accumulator.snapshot()
+        assertEquals(2, metrics.pairCount)
+        assertEquals(5, metrics.rrCount)
+        assertEquals(20.0, metrics.pnn50Percent!!, 1e-9)
     }
 
     @Test fun longSequenceRemainsNumericallyStable() {

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class PolarApplication : Application() {
     val engine by lazy { PolarEngine(this) }
@@ -52,15 +53,19 @@ data class LiveState(
     val sessions: List<SessionSummary> = emptyList(),
     val report: SessionSummary? = null,
     val review: SessionReview? = null,
+    val liveRhythm: LiveRhythmSnapshot? = null,
+    val profile: UserProfile = UserProfile(),
+    val savingProfile: Boolean = false,
     val error: String? = null,
 )
 
 @android.annotation.SuppressLint("MissingPermission")
 class PolarEngine(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mutable = MutableStateFlow(LiveState())
+    private val mutable = MutableStateFlow(LiveState(savingProfile = true))
     val state = mutable.asStateFlow()
     val store = SessionStore(context)
+    private val profileSettings = ProfileSettings(context)
     private var api: PolarBleApi? = null
     private var scan: Job? = null
     private var scanTimeout: Job? = null
@@ -76,6 +81,8 @@ class PolarEngine(private val context: Context) {
     private val rrWindow = ArrayDeque<RrPoint>()
     private val hrWindow = ArrayDeque<HrPoint>()
     private val ecgWindow = ArrayDeque<EcgPoint>()
+    private val rhythmWindow = ArrayDeque<EcgPoint>()
+    private var rhythmGeneration = 0
     private var lastHr = 0L
     private var lastEcg = 0L
     private var hrActive = false
@@ -85,10 +92,45 @@ class PolarEngine(private val context: Context) {
 
     init {
         scope.launch {
+            try {
+                attempt("Unable to load profile settings") {
+                    val profile = profileSettings.load()
+                    mutable.update { it.copy(profile = profile) }
+                }
+            } finally { mutable.update { it.copy(savingProfile = false) } }
+        }
+        scope.launch {
             attempt("Unable to open session history") {
                 sessionLock.withLock {
                     store.recover()
                     refreshHistory()
+                }
+            }
+        }
+        scope.launch {
+            var analyzedEnd: Long? = null
+            var analyzedGeneration = -1
+            while (true) {
+                delay(2000)
+                if (!state.value.signalFresh || state.value.contact == false) continue
+                val samples = rhythmWindow.toList()
+                val end = samples.lastOrNull()?.sensorNs
+                val generation = rhythmGeneration
+                if (end == null || end == analyzedEnd && generation == analyzedGeneration) continue
+                analyzedEnd = end
+                analyzedGeneration = generation
+                val rate = state.value.sampleRate
+                try {
+                    val snapshot = withContext(Dispatchers.Default) { analyzeLiveRhythm(samples, rate) }
+                    if (generation == rhythmGeneration && state.value.signalFresh && state.value.contact != false) {
+                        mutable.update { it.copy(liveRhythm = snapshot) }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (generation == rhythmGeneration) {
+                        mutable.update { it.copy(liveRhythm = null) }
+                        showError("Live rhythm review failed: ${e.message}", e)
+                    }
                 }
             }
         }
@@ -107,6 +149,7 @@ class PolarEngine(private val context: Context) {
                 mutable.update { current ->
                     current.copy(
                         ecg = ecgWindow.toList(), signalFresh = fresh,
+                        liveRhythm = current.liveRhythm.takeIf { fresh && current.contact != false },
                         hr = current.hr.takeIf { now - lastHr < 5000 && current.contact != false },
                         rolling = windowMetrics(rrWindow, hrWindow, now),
                         total = accumulator.snapshot(),
@@ -261,6 +304,11 @@ class PolarEngine(private val context: Context) {
                         if (gap) pendingRrBreak = true
                         packet.samples.forEach { sample ->
                             val contact = !sample.contactStatusSupported || sample.contactStatus
+                            if (!contact) {
+                                rhythmWindow.clear()
+                                rhythmGeneration++
+                                mutable.update { it.copy(liveRhythm = null) }
+                            }
                             val hp = HrPoint(now, sample.hr, contact)
                             hrs += hp
                             hrWindow += hp
@@ -313,8 +361,11 @@ class PolarEngine(private val context: Context) {
                         ecgActive = true
                         updateReady()
                         samples.forEach { ecgWindow += it }
+                        if (state.value.contact != false) samples.forEach { rhythmWindow += it }
                         val cutoff = samples.last().sensorNs - ECG_PREVIEW_WINDOW_NS
                         while (ecgWindow.isNotEmpty() && ecgWindow.first().sensorNs < cutoff) ecgWindow.removeFirst()
+                        val rhythmCutoff = samples.last().sensorNs - 60_000_000_000L
+                        while (rhythmWindow.isNotEmpty() && rhythmWindow.first().sensorNs < rhythmCutoff) rhythmWindow.removeFirst()
                         sessionLock.withLock {
                             sessionId?.let { store.saveEcg(it, SystemClock.elapsedRealtime() - sessionStart, samples) }
                         }
@@ -407,7 +458,8 @@ class PolarEngine(private val context: Context) {
         ecgJob = null
         stopScan()
         val id = state.value.deviceId
-        mutable.update { it.copy(deviceId = null, ready = false, hr = null, contact = null, battery = null, status = "Connect your Polar H10") }
+        mutable.update { it.copy(deviceId = null, ready = false, hr = null, contact = null, battery = null,
+            liveRhythm = null, status = "Connect your Polar H10") }
         hrActive = false
         ecgActive = false
         lastHr = 0
@@ -416,6 +468,8 @@ class PolarEngine(private val context: Context) {
         rrWindow.clear()
         hrWindow.clear()
         ecgWindow.clear()
+        rhythmWindow.clear()
+        rhythmGeneration++
         context.stopService(Intent(context, RecordingService::class.java))
         if (id != null) {
             try { api?.disconnectFromDevice(id) }
@@ -429,6 +483,20 @@ class PolarEngine(private val context: Context) {
     fun backgroundServiceStopped() {
         if (state.value.deviceId != null || state.value.recording) scope.launch {
             fail("Background connection service stopped. Capture was interrupted; reconnect to start a new session.")
+        }
+    }
+
+    fun saveProfile(profile: UserProfile, onSaved: () -> Unit) {
+        if (state.value.savingProfile) return
+        mutable.update { it.copy(savingProfile = true) }
+        scope.launch {
+            try {
+                attempt("Unable to save profile settings") {
+                    profileSettings.save(profile)
+                    mutable.update { it.copy(profile = profile) }
+                    onSaved()
+                }
+            } finally { mutable.update { it.copy(savingProfile = false) } }
         }
     }
 

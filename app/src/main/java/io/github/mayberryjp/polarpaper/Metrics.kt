@@ -15,7 +15,9 @@ data class Metrics(
     val minHr: Int? = null,
     val maxHr: Int? = null,
     val hrCount: Int = 0,
-)
+) {
+    val cvRrPercent: Double? get() = meanRrMs?.takeIf { it > 0 }?.let { mean -> sdnnMs?.let { 100 * it / mean } }
+}
 
 data class RrPoint(val elapsedMs: Long, val rrMs: Int, val contact: Boolean, val breakBefore: Boolean)
 data class HrPoint(val elapsedMs: Long, val bpm: Int, val contact: Boolean)
@@ -71,7 +73,7 @@ class MetricAccumulator {
         meanRrMs = mean.takeIf { n > 0 },
         rmssdMs = if (pairs > 0) sqrt(squaredDifferences / pairs) else null,
         sdnnMs = if (n > 1) sqrt(m2.coerceAtLeast(0.0) / (n - 1)) else null,
-        pnn50Percent = if (pairs > 0) 100.0 * nn50 / pairs else null,
+        pnn50Percent = if (pairs > 0) 100.0 * nn50 / n else null,
         meanHr = hrMean.takeIf { hrN > 0 }, minHr = low, maxHr = high, hrCount = hrN,
     )
 }

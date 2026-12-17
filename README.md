@@ -42,9 +42,24 @@ the existing app instead of installing a separate app. Install updates over the
 existing copy; do not uninstall to apply the rename. The signing key must match.
 
 The dark live screen keeps paper, heart rate, recording status, and primary
-controls visible without scrolling. **Details** opens metrics and guidance;
+controls visible without scrolling. **Details** opens recent metrics and rhythm flags;
 **Sessions** opens recordings. Finishing a recording does not disconnect the
 sensor: use **Sensor > Disconnect** or the notification's **Disconnect** action.
+Set age and gender reference group once in **Menu > Settings**. This optional
+profile is saved privately on the phone and is not included in exports. Definitions,
+study methods, and limitations are under **Menu > Help**, not repeated on every screen.
+
+The six KPI cards are **RMSSD**, **SDNN**, **pNN50**, **CV (RR)**, **HR min / mean / max**,
+and **Arrhythmia flags**. The last card distinguishes possible ectopic beat flags
+from other grouped episodes; neither is a confirmed clinical diagnosis. Tap it to
+see the corresponding ECG. Counts stay unavailable (`--`) until there are enough
+detected peaks, instead of implying a zero/normal result.
+
+During live capture, **Details > Arrhythmia flags** shows the most recent 60 seconds,
+updated approximately every two seconds on a background dispatcher. Select a flag
+to freeze a before/during/after snapshot while streaming/recording continues.
+**Back to live flags** returns to the updating list. Lost contact or stale ECG
+clears the live result; a selected snapshot remains available for inspection.
 
 ## Review a recording
 
@@ -55,8 +70,9 @@ sensor: use **Sensor > Disconnect** or the notification's **Disconnect** action.
   center the paper on it; **Before / During / After** opens surrounding ECG.
   Amber shading identifies the selected event. Context is limited at the start
   and end of a capture. Events reference the original ECG, not duplicate images.
-* **Details** contains the compact session metrics, age-reference information,
-  methodology, and deletion. In short/landscape windows, metadata and Export move
+* **Details** contains one compact six-card session summary and deletion.
+  Published profile-specific reference bands appear directly under the HRV values.
+  In short/landscape windows, metadata and Export move
   here to leave room for the waveform.
 * Existing recordings are preserved by the version-1 to version-2 database
   migration. Their event analysis runs when opened for review.
@@ -73,8 +89,17 @@ sample-rate-aware 5-18 Hz filtering, slope energy, 150 ms integration, adaptive
 signal/noise thresholds, a 200 ms refractory period, T-wave rejection, and
 missed-peak search-back. This adaptation is **not the original validated
 implementation**. Motion, low-amplitude signals, unusual morphology, and missed
-or extra detections can invalidate its results. Gaps over 30 ms and large
-out-of-range samples break analysis continuity.
+or extra detections can invalidate its results. Gaps over 30 ms and filtered
+excursions over 10 mV break analysis continuity. DC baseline offsets are removed
+before filtering; raw voltage offset alone no longer rejects the entire recording.
+
+There is **no one-minute minimum**: short/long ectopic-pattern review needs eight
+baseline RR intervals plus the short/long pair (**11 detected QRS peaks**).
+Sustained-pattern rules need at least **30 seconds and 20 valid RR intervals**.
+One clean minute is sufficient for these engineering rules, not a guarantee of
+clinical detectability. The UI shows the actual detected peak count instead of a
+generic "too few" message. Detector version 2 re-analyzes older cached results
+when a saved recording is opened, without modifying its original samples.
 
 Separate, unvalidated RR-pattern rules flag:
 
@@ -87,8 +112,9 @@ Separate, unvalidated RR-pattern rules flag:
   rates above 120 / below 45 bpm. Exercise, fitness, breathing, and artifact can
   explain flags. These are review thresholds, not medical normal limits.
 
-Nearby same-kind flags are grouped into episodes. Counts describe grouped rule
-matches, not a clinical ectopic burden. The detector never modifies saved ECG or
+Nearby same-kind flags are grouped into episodes. Possible ectopic counts sum the
+short/long rule matches; other counts are grouped episodes, not overlapping window
+matches or manual markers. Neither is a clinical arrhythmia burden. The detector never modifies saved ECG or
 silently corrects the SDK RR used for HRV. Manual markers remain after analysis
 and re-opening. Published beat/artifact classification work, such as
 [Lipponen and Tarvainen (2019)](https://pubmed.ncbi.nlm.nih.gov/31314618/),
@@ -96,17 +122,25 @@ does not validate this application's independent rules.
 
 ## Reference information
 
-**Age reference data** shows RMSSD and SDNN population **mean +/- standard
-deviation**, by age band and female/male study group, from
-[Voss et al. (2015), Tables 5 and 7](https://doi.org/10.1371/journal.pone.0118308).
-These descriptive values are not normal/abnormal cutoffs or a score for the
-current session. No unsupported age extrapolation is supplied.
+After setting a profile, the RMSSD, SDNN, pNN50, and CV (RR) cards show published
+**25th-75th percentile bands (IQR)** for that age/gender group. These are actual
+quartiles, not ranges constructed from mean +/- standard deviation, and are not
+medical normal/abnormal cutoffs. Data comes from
+[Voss et al. (2015), S1 Complementary Statistics, Tables C and E](https://doi.org/10.1371/journal.pone.0118308.s001).
+CVNN ratios in the source are converted to percent; pNN50 in the supplement is
+already percent. No extrapolation or invented mixed-gender ranges are supplied.
 
 The source studied 1,906 healthy adults aged 25-74 using five-minute supine ECG
 after 5-10 minutes of rest, visual inspection, and ectopic/artifact correction.
-The app's 60-second or whole-session, bounds-screened RR is not equivalent.
-pNN50 references are omitted because the source's normalization differs.
-Age/study-group selections are screen-local, not stored in sessions or exports.
+The app's 60-second or whole-session, bounds-screened RR is not equivalent. The
+gender option selects the source's female/male study cohort. Profiles outside
+ages 25-74 or without a selected group get no fabricated range.
+
+**pNN50 method update:** the denominator is now the number of accepted RR intervals,
+matching the reference study, rather than the number of available adjacent pairs.
+Only genuine adjacent pairs contribute to the numerator; rejected/missing beats
+still break adjacency. Saved-session metrics are recomputed from the original RR
+data, so earlier captures use this same definition when reopened. Raw CSV is unchanged.
 
 ## Sharing formats
 
@@ -173,7 +207,13 @@ use it to edit the finished-session layout without a sensor or saved recording.
 * **SDNN** (the requested standard-deviation metric): sample standard deviation
   of accepted RR intervals, denominator `n - 1`.
 * **pNN50**: percentage of adjacent accepted pairs with absolute difference
-  **strictly greater than 50 ms**, denominator the available pair count.
+  **strictly greater than 50 ms**, denominator the accepted RR interval count.
+* **CV (RR)**: `100 x SDNN / mean RR`, normalized interval variability. RMSSD,
+  SDNN, and pNN50 remain the core time-domain measures. CV adds rate-normalized
+  context without duplicating RMSSD as SD1 would. Spectral LF/HF is not added:
+  very short captures are not a sound basis for a simple "autonomic balance" score.
+  See [Shaffer & Ginsberg (2017)](https://doi.org/10.3389/fpubh.2017.00258)
+  and the source study's time-domain definitions.
 * RR intervals use the SDK's `rrsMs`. Accept 250-2000 ms with skin contact. HR
   accepts 1-240 bpm with contact. Rejects and gaps >5 seconds break adjacency.
   Missing RR also breaks adjacency. No ectopic correction or interpolation is
@@ -189,6 +229,8 @@ use it to edit the finished-session layout without a sensor or saved recording.
   screen space and wraps into up to four consecutive strips, oldest at the top
   and newest at the bottom right. Live preview retains 30 seconds; saved-paper
   review queries windows from the entire stored capture.
+  Each strip now has a row number and start/end time labels, with a visible gutter.
+  **LIVE >** and a bright cursor/dot mark the lower-right entry point for new beats.
   This is not a physical screen-size calibration. The visible time span depends
   on screen width and height; raw recording is unaffected.
 * Raw ECG CSV retains SDK nanoseconds since **2000-01-01**, plus time relative to

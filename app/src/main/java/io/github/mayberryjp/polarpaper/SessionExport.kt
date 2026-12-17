@@ -126,16 +126,17 @@ internal fun writeSessionPdf(
         y = text(page.canvas, "${dateText(summary.startedMs)}  |  ${durationText(summary.durationMs)}  |  ${summary.status}", y)
         y = text(page.canvas, "Polar H10 ${summary.device}  |  ${summary.sampleRate} Hz  |  ${summary.ecgSamples} ECG samples", y)
         y += 12
+        val counts = if (summary.analysisVersion > 0) rhythmCounts(events, summary.detectedBeats) else null
         listOf(
-            "Mean HR: ${summary.metrics.meanHr.display()} bpm   Min / max: ${summary.metrics.minHr ?: "--"} / ${summary.metrics.maxHr ?: "--"} bpm",
+            "HR min / mean / max: ${summary.metrics.minHr ?: "--"} / ${summary.metrics.meanHr.display()} / ${summary.metrics.maxHr ?: "--"} bpm",
             "RMSSD: ${summary.metrics.rmssdMs.display()} ms   SDNN: ${summary.metrics.sdnnMs.display()} ms   pNN50: ${summary.metrics.pnn50Percent.display()} %",
+            "CV (RR): ${summary.metrics.cvRrPercent.display()} %   Possible ectopic beats: ${counts?.ectopicBeats ?: "--"}   Other episodes: ${counts?.otherEpisodes ?: "--"}",
             "RR accepted / rejected: ${summary.metrics.rrCount} / ${summary.metrics.rejectedRr}   Review events: ${events.size}",
         ).forEach { y = text(page.canvas, it, y, 12f) }
         y += 10
         y = text(page.canvas, RHYTHM_NOTICE, y, 10f)
         y = text(page.canvas, if (summary.analysisVersion == 0) "Automatic review was not completed."
-            else if (summary.detectedBeats < 8) "Too few QRS detections for meaningful rhythm review."
-            else "${summary.detectedBeats} QRS candidates accepted. No flags is not a normal-rhythm finding.", y, 10f)
+            else qrsCountLabel(summary.detectedBeats), y, 10f)
         if (range != null) {
             strip(page.canvas, range.firstNs, y + 28, "Beginning")
             strip(page.canvas, range.lastNs - spanNs, y + 190, "End")

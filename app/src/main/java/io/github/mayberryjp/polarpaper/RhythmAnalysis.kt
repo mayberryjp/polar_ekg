@@ -8,9 +8,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal const val RHYTHM_ANALYSIS_VERSION = 1
-const val RHYTHM_NOTICE = "Experimental review only. Not clinically validated. Flags may be wrong or missed; " +
-    "they do not diagnose PACs, PVCs, AF, or establish that a rhythm is normal."
+internal const val RHYTHM_ANALYSIS_VERSION = 2
+internal const val ECTOPIC_CONTEXT_BEATS = 11
+const val RHYTHM_NOTICE = "Experimental - not clinically validated."
 
 enum class EventKind(val title: String, val edfLabel: String) {
     MARKER("Manual marker", "MARK"),
@@ -28,6 +28,21 @@ data class ReviewEvent(
 
 data class DetectedBeat(val sensorNs: Long, val segment: Int)
 data class RhythmAnalysis(val beats: List<DetectedBeat>, val events: List<ReviewEvent>)
+data class LiveRhythmSnapshot(val samples: List<EcgPoint>, val analysis: RhythmAnalysis)
+data class RhythmCounts(val ectopicBeats: Int?, val otherEpisodes: Int?)
+
+fun rhythmCounts(events: List<ReviewEvent>, detectedBeats: Int): RhythmCounts {
+    val ectopic = events.filter { it.kind == EventKind.PREMATURE }.sumOf { it.count }
+    val other = events.count { it.kind != EventKind.PREMATURE && it.kind != EventKind.MARKER }
+    return RhythmCounts(ectopic.takeIf { detectedBeats >= ECTOPIC_CONTEXT_BEATS || it > 0 },
+        other.takeIf { detectedBeats >= ECTOPIC_CONTEXT_BEATS || it > 0 })
+}
+
+internal fun analyzeLiveRhythm(samples: List<EcgPoint>, sampleRate: Int): LiveRhythmSnapshot {
+    val analyzer = RhythmAnalyzer(sampleRate)
+    samples.forEach(analyzer::add)
+    return LiveRhythmSnapshot(samples.toList(), analyzer.finish())
+}
 
 /** Pan-Tompkins-inspired QRS front end, adapted to the actual sample rate; not a validated implementation. */
 class RhythmAnalyzer(private val sampleRate: Int) {
@@ -50,6 +65,7 @@ class RhythmAnalyzer(private val sampleRate: Int) {
     private var sum = 0.0
     private var integrationIndex = 0
     private var integrationCount = 0
+    private var offset: Double? = null
 
     init { require(sampleRate >= 50) { "Rhythm review requires an ECG sample rate of at least 50 Hz" } }
 
@@ -58,11 +74,12 @@ class RhythmAnalyzer(private val sampleRate: Int) {
         require(last == null || sample.sensorNs > last) { "ECG timestamps must increase for rhythm review" }
         if (last != null && sample.sensorNs - last > 30_000_000L) resetSegment()
         lastNs = sample.sensorNs
-        if (abs(sample.microVolts.toLong()) > 10_000) {
+        val anchor = offset ?: sample.microVolts.toDouble().also { offset = it }
+        val filtered = lowPass.add(highPass.add(sample.microVolts.toDouble() - anchor))
+        if (abs(filtered) > 10_000) {
             resetSegment()
             return
         }
-        val filtered = lowPass.add(highPass.add(sample.microVolts.toDouble()))
         val slope = abs(filtered - previousFiltered)
         previousFiltered = filtered
         sum += slope * slope - integration[integrationIndex]
@@ -108,6 +125,7 @@ class RhythmAnalyzer(private val sampleRate: Int) {
         energyBefore = 0.0
         previousEnergy = 0.0
         history.clear()
+        offset = null
     }
 
     private fun selectBeats(input: List<Candidate>): List<DetectedBeat> {

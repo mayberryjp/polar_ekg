@@ -7,6 +7,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsSelected
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.pdf.PdfRenderer
@@ -29,7 +34,7 @@ class AppTest {
         val screen = compose.onRoot().getUnclippedBoundsInRoot()
         assertTrue("Paper should occupy more than half of the screen",
             paper.bottom - paper.top > (screen.bottom - screen.top) * 0.5f)
-        compose.onNodeWithText("Live trailing 60 seconds").assertDoesNotExist()
+        compose.onNodeWithText("Last 60 seconds").assertDoesNotExist()
         compose.onNodeWithText("Or enter printed Polar device ID").assertDoesNotExist()
     }
 
@@ -38,6 +43,7 @@ class AppTest {
         val sessions = engine.store.listSessions()
         compose.onNodeWithText("Try demo").performClick()
         compose.onNodeWithText("Demo - simulated").assertIsDisplayed()
+        compose.onNodeWithTag("live-edge").assertIsDisplayed()
         compose.onNodeWithTag("ecg-paper").assertIsDisplayed()
         compose.onNodeWithText("Start session").assertDoesNotExist()
         compose.onNodeWithText("Exit demo").performClick()
@@ -56,7 +62,9 @@ class AppTest {
         compose.onNodeWithText("Or enter printed Polar device ID").assertIsDisplayed()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Details").performClick()
-        compose.onNodeWithText("Live trailing 60 seconds").assertIsDisplayed()
+        compose.onNodeWithText("Last 60 seconds").assertIsDisplayed()
+        compose.onNodeWithTag("metric-rhythm").assertIsDisplayed()
+        compose.onNodeWithTag("metric-cv-rr").assertIsDisplayed()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Sessions").performClick()
         compose.onNodeWithText("Live ECG").performClick()
@@ -166,10 +174,13 @@ class AppTest {
             engine.store.addMarker(id)
             engine.store.saveEcg(id, 60_000, demoEcg(60_000_000_000L).filter { it.sensorNs > 30_000_000_000L })
             engine.store.finish(id, 60_000, "Completed")
+            engine.store.writableDatabase.execSQL("UPDATE sessions SET analysis_version = 1, detected_beats = 0 WHERE id = ?", arrayOf(id))
             engine.showReport(engine.store.listSessions().first { it.id == id })
             compose.waitUntil(20_000) { engine.state.value.review?.analysisComplete == true && engine.state.value.review?.loading == false }
+            assertTrue("A clean minute must replace the old cached zero-peak result",
+                engine.state.value.report!!.detectedBeats in 70..73)
             compose.onNodeWithTag("recorded-ecg-paper").assertIsDisplayed()
-            compose.onNodeWithText("Research only - rhythm review not clinically validated.").assertIsDisplayed()
+            compose.onNodeWithText(RHYTHM_NOTICE).assertIsDisplayed()
             compose.onNodeWithText("POLAR EKG - SESSION REPORT", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Later").performClick()
             compose.waitUntil(10_000) { (engine.state.value.review?.positionNs ?: 0) > 0 }
@@ -183,6 +194,8 @@ class AppTest {
             compose.waitUntil(10_000) { (engine.state.value.review?.positionNs ?: 0) >= 30_000_000_000L }
             compose.onNodeWithText("Details").performClick()
             compose.onNodeWithText("Entire session").assertIsDisplayed()
+            compose.onNodeWithTag("metric-rhythm").assertIsDisplayed()
+            compose.onNodeWithTag("metric-heart-rate").assertIsDisplayed()
             compose.onNodeWithText("Export").performClick()
             compose.onNodeWithText("Save PDF").assertIsDisplayed()
             compose.onNodeWithText("Share EDF+").assertIsDisplayed()
@@ -192,5 +205,60 @@ class AppTest {
             engine.deleteSession(id)
             compose.waitUntil(10_000) { engine.state.value.sessions.none { it.id == id } }
         }
+    }
+
+    @Test fun settingsPersistAndPutAgeGenderRangesInsideTheKpiCards() = runBlocking<Unit> {
+        val engine = (compose.activity.application as PolarApplication).engine
+        compose.waitUntil(10_000) { !engine.state.value.savingProfile }
+        val original = engine.state.value.profile
+        try {
+            compose.onNodeWithText("Menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Age").performTextReplacement("35")
+            compose.onNodeWithText("Male").performClick()
+            compose.onNodeWithText("Save").performClick()
+            compose.waitUntil(10_000) { !engine.state.value.savingProfile && engine.state.value.profile == UserProfile(35, ReferenceGender.MALE) }
+            assertEquals(UserProfile(35, ReferenceGender.MALE), ProfileSettings(compose.activity).load())
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("Details").performClick()
+            compose.onNodeWithTag("metric-ref-pnn50").assertTextEquals("Ref: 1.9-18.8 %")
+            compose.onNodeWithTag("metric-ref-rmssd").assertTextEquals("Ref: 20.9-39.0 ms")
+            compose.onNodeWithTag("metric-ref-cv-rr").assertTextEquals("Ref: 4.0-6.0 %")
+            compose.onNodeWithText("Min HR").assertDoesNotExist()
+            compose.onNodeWithTag("metric-heart-rate").assertIsDisplayed()
+            compose.onNodeWithText("Done").performClick()
+            compose.onNodeWithText("Menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("35").assertIsDisplayed()
+            compose.onNodeWithText("Male").assertIsSelected()
+            compose.onNodeWithText("Cancel").performClick()
+        } finally {
+            engine.saveProfile(original) {}
+            compose.waitUntil(10_000) { !engine.state.value.savingProfile && engine.state.value.profile == original }
+        }
+    }
+
+    @Test fun liveEventSnapshotsCanBeReviewedWhileTheSessionKeepsRunning() {
+        val engine = (compose.activity.application as PolarApplication).engine
+        val samples = demoEcg(30_000_000_000L)
+        val event = ReviewEvent(EventKind.PREMATURE, 15_000_000_000L, detail = "Synthetic event")
+        val snapshot = LiveRhythmSnapshot(samples, RhythmAnalysis(List(36) { DetectedBeat(it * 833_333_333L, 0) }, listOf(event)))
+        val state = mutableStateOf(LiveState(deviceId = "TEST", recording = true, signalFresh = true, hr = 72,
+            liveRhythm = snapshot, ecg = samples))
+        compose.activity.setContent {
+            PolarEkgTheme { PolarScreen(state.value, engine, onScan = {}, onConnect = {}, onRecord = {}, onExport = { _, _, _ -> }) }
+        }
+        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithTag("metric-rhythm").performClick()
+        compose.onNodeWithText("Live rhythm").assertIsDisplayed()
+        compose.onNodeWithText(EventKind.PREMATURE.title).performClick()
+        compose.onNodeWithTag("live-event-paper").assertIsDisplayed()
+        compose.onNodeWithText("Before").performClick()
+        compose.runOnIdle { state.value = state.value.copy(liveRhythm = null) }
+        compose.onNodeWithText("Frozen snapshot").assertIsDisplayed()
+        compose.onNodeWithText("After").performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Finish & save").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(state.value.recording) }
     }
 }
