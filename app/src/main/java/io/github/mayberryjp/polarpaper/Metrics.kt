@@ -1,6 +1,7 @@
 package io.github.mayberryjp.polarpaper
 
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.sqrt
 
 data class Metrics(
@@ -15,8 +16,10 @@ data class Metrics(
     val minHr: Int? = null,
     val maxHr: Int? = null,
     val hrCount: Int = 0,
+    val pnn200Percent: Double? = null,
 ) {
     val cvRrPercent: Double? get() = meanRrMs?.takeIf { it > 0 }?.let { mean -> sdnnMs?.let { 100 * it / mean } }
+    val hrvLogScore: Double? get() = rmssdMs?.takeIf { it > 0 }?.let { 15 * ln(it) }
 }
 
 data class RrPoint(val elapsedMs: Long, val rrMs: Int, val contact: Boolean, val breakBefore: Boolean)
@@ -33,6 +36,7 @@ class MetricAccumulator {
     private var pairs = 0
     private var squaredDifferences = 0.0
     private var nn50 = 0
+    private var nn200 = 0
     private var hrN = 0
     private var hrMean = 0.0
     private var low: Int? = null
@@ -54,6 +58,7 @@ class MetricAccumulator {
             pairs++
             squaredDifferences += difference.toDouble() * difference
             if (abs(difference) > 50) nn50++
+            if (abs(difference) > 200) nn200++
         }
         previous = rrMs
     }
@@ -74,6 +79,7 @@ class MetricAccumulator {
         rmssdMs = if (pairs > 0) sqrt(squaredDifferences / pairs) else null,
         sdnnMs = if (n > 1) sqrt(m2.coerceAtLeast(0.0) / (n - 1)) else null,
         pnn50Percent = if (pairs > 0) 100.0 * nn50 / n else null,
+        pnn200Percent = if (pairs > 0) 100.0 * nn200 / n else null,
         meanHr = hrMean.takeIf { hrN > 0 }, minHr = low, maxHr = high, hrCount = hrN,
     )
 }

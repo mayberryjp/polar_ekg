@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 fun MetricCards(
     metrics: Metrics, title: String, profile: UserProfile = UserProfile(),
     rhythm: RhythmCounts? = null, onRhythm: (() -> Unit)? = null, onSettings: (() -> Unit)? = null,
+    detectedBeats: Int? = null,
 ) {
     val reference = referenceFor(profile)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -42,6 +43,22 @@ fun MetricCards(
                 detail = rhythm?.otherEpisodes?.let { "$it other episode(s)" }
                     ?: if (rhythm == null) "No review yet" else "Need $ECTOPIC_CONTEXT_BEATS QRS peaks",
                 onClick = onRhythm)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile("HRV log score", metrics.hrvLogScore.display(), "hrv-score", Modifier.weight(1f),
+                detail = "15 x ln(RMSSD); approximate")
+            MetricTile("pNN200", "${metrics.pnn200Percent.display()} %", "pnn200", Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile("Detected QRS peaks", detectedBeats?.toString() ?: "--", "detected-beats", Modifier.weight(1f))
+            MetricTile("Possible ectopic flags / peaks", "${possibleEctopicFlagPercent(rhythm, detectedBeats).display()} %",
+                "ectopic-percent", Modifier.weight(1f), detail = "Experimental, not ectopic burden")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricTile("QRS duration", "--", "qrs-duration", Modifier.weight(1f),
+                detail = "Unavailable: QRS boundaries unreliable")
+            MetricTile("QT / QTc", "--", "qt-qtc", Modifier.weight(1f),
+                detail = "Unavailable: QT boundaries unreliable")
         }
     }
 }

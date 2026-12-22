@@ -2,6 +2,7 @@ package io.github.mayberryjp.polarpaper
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.ln
 import kotlin.math.sqrt
 
 class MetricsTest {
@@ -25,6 +26,8 @@ class MetricsTest {
         a.addRr(800)
         assertNull(a.snapshot().rmssdMs)
         assertNull(a.snapshot().pnn50Percent)
+        assertNull(a.snapshot().pnn200Percent)
+        assertNull(a.snapshot().hrvLogScore)
         assertNull(a.snapshot().sdnnMs)
     }
 
@@ -84,6 +87,31 @@ class MetricsTest {
         assertEquals(2, metrics.pairCount)
         assertEquals(5, metrics.rrCount)
         assertEquals(20.0, metrics.pnn50Percent!!, 1e-9)
+    }
+
+    @Test fun pnn200UsesStrictThresholdAndDoesNotBridgeRejectedOrDisconnectedIntervals() {
+        val accumulator = MetricAccumulator()
+        accumulator.addRr(1000)
+        accumulator.addRr(1200)
+        accumulator.addRr(999)
+        accumulator.addRr(1300, breakBefore = true)
+        accumulator.addRr(1099)
+        accumulator.addRr(10)
+        accumulator.addRr(800)
+        val metrics = accumulator.snapshot()
+        assertEquals(3, metrics.pairCount)
+        assertEquals(6, metrics.rrCount)
+        assertEquals(100.0 / 3, metrics.pnn200Percent!!, 1e-9)
+    }
+
+    @Test fun hrvLogScoreUsesPositiveRmssdAndIsUnavailableForConstantIntervals() {
+        val accumulator = MetricAccumulator()
+        accumulator.addRr(800)
+        accumulator.addRr(900)
+        assertEquals(15 * ln(100.0), accumulator.snapshot().hrvLogScore!!, 1e-9)
+        val constant = MetricAccumulator()
+        repeat(2) { constant.addRr(800) }
+        assertNull(constant.snapshot().hrvLogScore)
     }
 
     @Test fun longSequenceRemainsNumericallyStable() {

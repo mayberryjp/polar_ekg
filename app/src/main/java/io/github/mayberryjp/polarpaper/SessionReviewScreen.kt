@@ -1,5 +1,6 @@
 package io.github.mayberryjp.polarpaper
 
+import android.util.Log
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,17 +18,22 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+
+internal const val EVENT_SNAPSHOT_SPAN_NS = 8_000_000_000L
+
+internal fun eventSnapshotWindow(event: ReviewEvent): PaperStrip =
+    PaperStrip(event.sensorNs - EVENT_SNAPSHOT_SPAN_NS / 2, event.sensorNs + EVENT_SNAPSHOT_SPAN_NS / 2)
 
 @Composable
 fun SessionReviewScreen(
     report: SessionSummary, review: SessionReview?, modifier: Modifier = Modifier,
     exporting: Boolean = false, onSeek: (Long, Long) -> Unit, onExport: () -> Unit,
     onDelete: () -> Unit, onRetry: () -> Unit, onBack: () -> Unit,
+    loadEventSamples: suspend (Long, Long, Long) -> List<EcgPoint>,
     profile: UserProfile = UserProfile(), onSettings: (() -> Unit)? = null,
 ) {
     var tab by rememberSaveable(report.id) { mutableIntStateOf(0) }
-    var selectedId by rememberSaveable(report.id) { mutableStateOf<Long?>(null) }
-    val selected = review?.events?.firstOrNull { it.id == selectedId }
     val compact = LocalConfiguration.current.screenHeightDp < 480
     Column(modifier.fillMaxWidth()) {
         if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -56,7 +62,7 @@ fun SessionReviewScreen(
                         Text(if (review == null || review.loading) "Loading recording..." else "No ECG samples were saved.")
                     }
                 } else {
-                    ReviewPaper(review, selected, Modifier.weight(1f), compact, onSeek = onSeek, onClear = { selectedId = null })
+                    ReviewPaper(review, Modifier.weight(1f), compact, onSeek = onSeek)
                 }
             }
             1 -> {
@@ -71,7 +77,7 @@ fun SessionReviewScreen(
                         if (review.events.isEmpty() && report.detectedBeats >= ECTOPIC_CONTEXT_BEATS) Text("No rhythm flags")
                     }
                     items(review?.events.orEmpty(), key = { it.id }) { event ->
-                        RhythmEventCard(event, review?.range?.firstNs ?: event.sensorNs) { selectedId = event.id; tab = 0 }
+                        EventSnapshotCard(report.id, event, review?.range?.firstNs ?: event.sensorNs, loadEventSamples)
                     }
                 }
             }
@@ -86,6 +92,7 @@ fun SessionReviewScreen(
                     }
                     MetricCards(report.metrics, "Entire session", profile = profile,
                         rhythm = if (review?.analysisComplete == true) rhythmCounts(review.events, report.detectedBeats) else null,
+                        detectedBeats = if (review?.analysisComplete == true) report.detectedBeats else null,
                         onRhythm = { tab = 1 }, onSettings = onSettings)
                     Text("${qrsCountLabel(report.detectedBeats)} | ${report.sampleRate} Hz", style = MaterialTheme.typography.labelSmall)
                     TextButton(onClick = onBack) { Text("Back to sessions") }
@@ -103,8 +110,7 @@ fun SessionReviewScreen(
 
 @Composable
 private fun ReviewPaper(
-    review: SessionReview, selected: ReviewEvent?, modifier: Modifier, compact: Boolean,
-    onSeek: (Long, Long) -> Unit, onClear: () -> Unit,
+    review: SessionReview, modifier: Modifier, compact: Boolean, onSeek: (Long, Long) -> Unit,
 ) {
     val range = checkNotNull(review.range)
     var span by remember { mutableLongStateOf(review.spanNs) }
@@ -112,29 +118,11 @@ private fun ReviewPaper(
     val latestPosition by rememberUpdatedState(review.positionNs)
     val latestSpan by rememberUpdatedState(span)
     val seek by rememberUpdatedState(onSeek)
-    LaunchedEffect(span, range.firstNs, range.lastNs, selected?.id) {
-        onSeek(if (selected == null) review.positionNs
-            else selected.sensorNs + selected.durationNs / 2 - range.firstNs - span / 2, span)
+    LaunchedEffect(span, range.firstNs, range.lastNs) {
+        onSeek(review.positionNs, span)
     }
     val maximum = (range.lastNs - range.firstNs - span).coerceAtLeast(0)
     Column(modifier.fillMaxWidth()) {
-        if (selected != null) {
-            if (!compact) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selected.kind.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = onClear) { Text("Clear") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { onSeek(selected.sensorNs - range.firstNs - span, span) }) { Text("Before") }
-                TextButton(onClick = { onSeek(selected.sensorNs + selected.durationNs / 2 - range.firstNs - span / 2, span) }) { Text("During") }
-                TextButton(onClick = { onSeek(selected.sensorNs + selected.durationNs - range.firstNs, span) }) { Text("After") }
-                if (compact) {
-                    Text(durationText(review.positionNs / 1_000_000), style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.CenterVertically))
-                    TextButton(onClick = onClear) { Text("Clear") }
-                }
-            }
-        }
         EcgPaper(review.samples, Modifier.weight(1f).fillMaxWidth().testTag("recorded-ecg-paper")
             .pointerInput(range) {
                 var distance = 0f
@@ -143,9 +131,9 @@ private fun ReviewPaper(
                     onHorizontalDrag = { change, amount -> change.consume(); distance += amount },
                     onDragEnd = { seek(latestPosition - (distance / size.width * latestSpan).toLong(), latestSpan) },
                 )
-            }, endNs = range.firstNs + review.positionNs + span, highlight = selected, timeOriginNs = range.firstNs,
+            }, endNs = range.firstNs + review.positionNs + span, timeOriginNs = range.firstNs,
             onSpanChanged = { span = it })
-        if (!compact || selected == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(durationText(review.positionNs / 1_000_000), style = MaterialTheme.typography.labelSmall)
             Slider(value = dragging ?: if (maximum == 0L) 0f else review.positionNs.toFloat() / maximum,
                 onValueChange = { dragging = it }, enabled = maximum > 0,
@@ -163,6 +151,60 @@ private fun ReviewPaper(
 
 internal fun qrsCountLabel(count: Int): String =
     if (count < ECTOPIC_CONTEXT_BEATS) "$count/$ECTOPIC_CONTEXT_BEATS QRS peaks" else "$count QRS peaks"
+
+private sealed interface EventSnapshot {
+    data object Loading : EventSnapshot
+    data class Loaded(val samples: List<EcgPoint>) : EventSnapshot
+    data class Failed(val message: String) : EventSnapshot
+}
+
+@Composable
+private fun EventSnapshotCard(
+    sessionId: Long, event: ReviewEvent, originNs: Long,
+    loadSamples: suspend (Long, Long, Long) -> List<EcgPoint>,
+) {
+    var retry by remember(sessionId, event.id) { mutableIntStateOf(0) }
+    val currentLoader by rememberUpdatedState(loadSamples)
+    val window = eventSnapshotWindow(event)
+    val snapshot by produceState<EventSnapshot>(EventSnapshot.Loading, sessionId, event.id, window, retry) {
+        value = EventSnapshot.Loading
+        try {
+            value = EventSnapshot.Loaded(currentLoader(sessionId, window.startNs, window.endNs))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("PolarEKG", "Unable to load event ECG", e)
+            value = EventSnapshot.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(event.kind.title, style = MaterialTheme.typography.titleSmall)
+            Text(durationText(((event.sensorNs - originNs) / 1_000_000).coerceAtLeast(0)) +
+                if (event.count > 1) " | ${event.count} grouped flags" else "",
+                style = MaterialTheme.typography.labelMedium)
+            when (val result = snapshot) {
+                EventSnapshot.Loading -> Text("Loading event ECG...")
+                is EventSnapshot.Failed -> {
+                    Text("Unable to load event ECG: ${result.message}", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text("Retry ECG") }
+                }
+                is EventSnapshot.Loaded -> if (result.samples.isEmpty()) {
+                    Text("No ECG samples are available for this event.")
+                } else {
+                    EcgPaper(result.samples, Modifier.fillMaxWidth().height(150.dp).testTag("event-paper-${event.id}"),
+                        endNs = window.endNs, highlight = event, timeOriginNs = originNs,
+                        fixedStripSpanNs = EVENT_SNAPSHOT_SPAN_NS)
+                }
+            }
+            if (event.durationNs > EVENT_SNAPSHOT_SPAN_NS / 2) {
+                Text("Snapshot centered at event start; the episode continues beyond this view.",
+                style = MaterialTheme.typography.labelSmall)
+            }
+            Text(event.detail, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 
 @Composable
 private fun RhythmEventCard(event: ReviewEvent, originNs: Long, onClick: () -> Unit) {
@@ -232,6 +274,7 @@ private fun SessionReviewPreview() {
                 SessionSummary(0, 0, 30_000, "SIMULATED", 130, "Sample - simulated", samples.size.toLong(), Metrics(), 1, 36),
                 SessionReview(EcgRange(0, 30_000_000_000L), samples, loading = false, analysisComplete = true),
                 Modifier.fillMaxSize(), onSeek = { _, _ -> }, onExport = {}, onDelete = {}, onRetry = {}, onBack = {},
+                loadEventSamples = { _, from, to -> samples.filter { it.sensorNs in from..to } },
             )
         }
     }

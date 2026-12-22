@@ -38,6 +38,13 @@ fun rhythmCounts(events: List<ReviewEvent>, detectedBeats: Int): RhythmCounts {
         other.takeIf { detectedBeats >= ECTOPIC_CONTEXT_BEATS || it > 0 })
 }
 
+internal fun possibleEctopicFlagPercent(counts: RhythmCounts?, detectedBeats: Int?): Double? {
+    val count = counts?.ectopicBeats ?: return null
+    val beats = detectedBeats?.takeIf { it > 0 } ?: return null
+    require(count in 0..beats) { "Possible ectopic flag count exceeds detected QRS peaks" }
+    return 100.0 * count / beats
+}
+
 internal fun analyzeLiveRhythm(samples: List<EcgPoint>, sampleRate: Int): LiveRhythmSnapshot {
     val analyzer = RhythmAnalyzer(sampleRate)
     samples.forEach(analyzer::add)

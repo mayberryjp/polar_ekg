@@ -85,6 +85,14 @@ class RhythmAnalysisTest {
         assertEquals(RhythmCounts(null, null), rhythmCounts(emptyList(), 0))
     }
 
+    @Test fun possibleEctopicPercentUsesDetectedPeaksAndRequiresReviewableData() {
+        assertNull(possibleEctopicFlagPercent(null, 60))
+        assertNull(possibleEctopicFlagPercent(RhythmCounts(null, null), 10))
+        assertNull(possibleEctopicFlagPercent(RhythmCounts(0, 0), 0))
+        assertEquals(5.0, possibleEctopicFlagPercent(RhythmCounts(3, 1), 60)!!, 1e-9)
+        assertEquals(0.0, possibleEctopicFlagPercent(RhythmCounts(0, 0), 60)!!, 0.0)
+    }
+
     private fun ectopicEcg(): List<EcgPoint> {
         val intervals = MutableList(60) { 1.0 }.apply { this[25] = 0.6; this[26] = 1.4 }
         var time = 0.4

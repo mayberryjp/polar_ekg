@@ -48,12 +48,17 @@ sensor: use **Sensor > Disconnect** or the notification's **Disconnect** action.
 Set age and gender reference group once in **Menu > Settings**. This optional
 profile is saved privately on the phone and is not included in exports. Definitions,
 study methods, and limitations are under **Menu > Help**, not repeated on every screen.
+Use **Menu > Settings > Requests and issues** to open the project's GitHub issues page.
 
 The six KPI cards are **RMSSD**, **SDNN**, **pNN50**, **CV (RR)**, **HR min / mean / max**,
 and **Arrhythmia flags**. The last card distinguishes possible ectopic beat flags
 from other grouped episodes; neither is a confirmed clinical diagnosis. Tap it to
 see the corresponding ECG. Counts stay unavailable (`--`) until there are enough
 detected peaks, instead of implying a zero/normal result.
+Additional cards show an approximate logarithmic HRV score, pNN200, detected QRS
+peaks, and possible ectopic flags as a percentage of detected peaks. QRS duration
+and QT/QTc are shown as unavailable because ECG boundary detection is not reliable
+enough. The app does not estimate a percentage of incorrectly detected boundaries.
 
 During live capture, **Details > Arrhythmia flags** shows the most recent 60 seconds,
 updated approximately every two seconds on a background dispatcher. Select a flag
@@ -66,11 +71,13 @@ clears the live result; a selected snapshot remains available for inspection.
 * **Paper** is the default, not a text report. Swipe horizontally, drag the
   timeline, or use **Earlier / Later** to read any part of the stored recording.
   Windows are queried from SQLite rather than loading an entire recording into RAM.
-* **Events** lists manual markers and experimental review flags. Tap one to
-  center the paper on it; **Before / During / After** opens surrounding ECG.
-  Amber shading identifies the selected event. Context is limited at the start
-  and end of a capture. Events reference the original ECG, not duplicate images.
-* **Details** contains one compact six-card session summary and deletion.
+* **Events** shows an eight-second ECG snapshot for each manual marker or
+  experimental review flag, centered on its start with up to four seconds of
+  context on either side. The time axis is scaled to fit the screen; the normal
+  paper view retains its standard speed. Amber shading marks the event. Context
+  is limited at recording boundaries, and longer episodes extend beyond the
+  snapshot. Samples are loaded from the original ECG as events become visible.
+* **Details** contains the session metrics and deletion.
   Published profile-specific reference bands appear directly under the HRV values.
   In short/landscape windows, metadata and Export move
   here to leave room for the waveform.
@@ -208,6 +215,17 @@ use it to edit the finished-session layout without a sensor or saved recording.
   of accepted RR intervals, denominator `n - 1`.
 * **pNN50**: percentage of adjacent accepted pairs with absolute difference
   **strictly greater than 50 ms**, denominator the accepted RR interval count.
+* **pNN200** uses the same denominator and adjacency rules with a **strictly
+  greater than 200 ms** threshold. These metrics use bounds-screened RR, not
+  ectopic-corrected NN intervals.
+* **HRV log score** is `15 x ln(RMSSD in ms)` for positive RMSSD, otherwise
+  unavailable. It approximates the transformation described by
+  [ECG Analysis for Polar H10](https://biosignalssolutions.com/measures-stats-polarecganalysis/),
+  but uses this app's bounds-screened RR without that app's unspecified noise
+  filters; scores are not necessarily comparable.
+* **Possible ectopic flags / peaks** divides detected short/long RR-pattern
+  matches by detected QRS peaks. Both are experimental estimates; this is not
+  an ectopic burden, and missed detections or insufficient context affect it.
 * **CV (RR)**: `100 x SDNN / mean RR`, normalized interval variability. RMSSD,
   SDNN, and pNN50 remain the core time-domain measures. CV adds rate-normalized
   context without duplicating RMSSD as SD1 would. Spectral LF/HF is not added:
@@ -225,11 +243,12 @@ use it to edit the finished-session layout without a sensor or saved recording.
 * H10 ECG normally streams at **130 Hz**, voltage in **microvolts**. The app queries
   supported settings, uses actual sample timestamps, and does not connect gaps
   larger than 30 ms on paper. A schematic grid uses 4 dp/mm, **25 mm/s and
-  10 mm/mV**, plus a 1 mV calibration pulse per strip. Paper fills the available
+  10 mm/mV**. Paper fills the available
   screen space and wraps into up to four consecutive strips, oldest at the top
   and newest at the bottom right. Live preview retains 30 seconds; saved-paper
   review queries windows from the entire stored capture.
-  Each strip now has a row number and start/end time labels, with a visible gutter.
+  Strip numbers count upward from the bottom (the live edge), with start/end time
+  labels and a visible gutter. Time still runs from the top strip to the bottom.
   **LIVE >** and a bright cursor/dot mark the lower-right entry point for new beats.
   This is not a physical screen-size calibration. The visible time span depends
   on screen width and height; raw recording is unaffected.
@@ -320,6 +339,59 @@ polyphase resampling, WFDB one-to-one matching within 150 ms) yielded 1,814 matc
 2 extra, and 2 missed peaks. This limited QRS-localization check does **not** measure
 ectopic/AF diagnostic accuracy, validate HRV references, or represent a clinical
 study of the Polar H10 app.
+
+The test sources also contain a **research-only** multiscale wavelet delineation
+prototype inspired by [Martinez et al. (2004)](https://doi.org/10.1109/TBME.2003.821031).
+It is not the published implementation and is **not used by the app**. After
+development on 30 [QT Database](https://physionet.org/content/qtdb/1.0.0/) records,
+an independent check on 18 records with complete QT annotations found:
+
+- QRS estimates for 567/567 selected beats and QT estimates for 498/567; 355/567
+  selected beats had QT estimates within 40 ms of their reference.
+- 10/18 records passed the QRS record-mean check and 11/18 passed the QT check.
+  The checks require at least 80% beat coverage and a record-mean error of at
+  most 20 ms for QRS or 40 ms for QT. Estimated means are compared with the
+  means of **all** selected reference beats, including missed estimates.
+
+After extending the T-wave search window, a separate evaluation of 16 further
+records (sel44 through sel52, sel803, sel808, sel811, sel820, sel821, sel840,
+and sel847) yielded QRS estimates for 525/525 selected beats and QT estimates
+for 499/525. Only 367/525 QRS estimates were within 20 ms and 373/525 QT
+estimates were within 40 ms; 12/16 records passed each record-mean check. The
+18-record results above apply to the earlier prototype, not this revision.
+
+These are engineering checks, not clinical acceptance criteria, and neither
+prototype passed the evaluation. A record mean can hide large individual
+errors. Records sel35 and sel37 had no T annotations and were excluded;
+other records and incomplete annotations were not assessed. QTDB annotations
+use both leads, while the prototype uses only the first lead; resampling does not
+validate Polar H10 recordings. QTc and morphology metrics remain unavailable.
+
+The research benchmark also tests a tentative T-wave cross-scale screening rule.
+On the previously examined 16-record set it rejected 243/525 selected beats
+(46.3%), but only 226/282 accepted beats had both QRS onset within 20 ms and
+T end within 40 ms of the annotations. This is a retrospective engineering
+comparison, not independent validation. Scale agreement cannot determine
+whether an individual boundary is correct, so this rule is not used by the app.
+
+The optional `WaveletBenchmarkTest` expects `QTDB_BENCH` to identify a directory
+and `QTDB_RECORDS` to contain comma-separated record names. Each `<name>.signal`
+file contains one first-lead microvolt sample per line; each `<name>.truth` line
+contains comma-separated 130 Hz sample indices for QRS onset, beat, QRS end,
+T peak and T end. The [preparation script](tools/prepare_qtdb_wavelet.py) requires
+Python, NumPy, SciPy, and WFDB; it reads QTDB `.hea`, `.dat`, and `.q1c` files.
+It polyphase-resamples 250 Hz first-lead signals by 13/25, includes two seconds
+of context on either side, and rounds annotations to the new sample grid. It
+selects beats with complete QRS-onset, beat, QRS-end, T-peak, and T-end labels,
+including abnormal beat symbols and T waves with an onset marker. Other or
+incomplete annotations are excluded. The test
+compares both supplied reference beats and the app's detected beats; the latter
+are matched within 100 ms. Per-record coverage and signed interval-mean errors
+appear in the unit-test XML output. QTDB is
+available under the Open Data Commons Attribution License; cite Laguna et al.
+(1997) and PhysioNet as requested on its database page.
+Run the selected Gradle unit test with `--rerun-tasks` when changing the
+environment variables, since their values are not Gradle task inputs.
 
 Design references reviewed: store screenshots of
 [ECG Analysis for Polar H10](https://play.google.com/store/apps/details?id=com.biosignalssolutions.polarh10ecganalysis)

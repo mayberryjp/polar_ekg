@@ -1,6 +1,7 @@
 package io.github.mayberryjp.polarpaper
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,11 +42,24 @@ fun ProfileSettingsDialog(
 ) {
     var age by rememberSaveable { mutableStateOf(profile.age?.toString().orEmpty()) }
     var gender by rememberSaveable { mutableStateOf(profile.gender) }
+    var linkError by remember { mutableStateOf(false) }
+    val uri = LocalUriHandler.current
     val parsed = age.toIntOrNull()
     val valid = age.isBlank() || parsed != null && parsed in 1..120
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = { Text("Settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = {
+                    try {
+                        uri.openUri("https://github.com/mayberryjp/polar_ekg/issues")
+                        linkError = false
+                    } catch (e: IllegalArgumentException) {
+                        Log.e("PolarEKG", "Unable to open requests and issues", e)
+                        linkError = true
+                    }
+                }) { Text("Requests and issues") }
+                if (linkError) Text("Unable to open the link on this device.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 OutlinedTextField(age, onValueChange = { age = it }, label = { Text("Age") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
                     isError = !valid, supportingText = if (!valid) ({ Text("Enter an age from 1 to 120") }) else null)
@@ -79,10 +93,12 @@ fun MethodHelpDialog(onDismiss: () -> Unit) {
                 Text("Voss et al. 2015: 1,906 adults, five minutes resting supine, with artifact/ectopic correction. " +
                     "Our 60-second or entire-session RR estimates are not equivalent.", style = MaterialTheme.typography.bodySmall)
                 Text("RMSSD: successive RR variation. SDNN: sample RR standard deviation. " +
-                    "pNN50: differences >50 ms / accepted RR count. CV (RR): 100 x SDNN / mean RR.",
+                    "pNN50 and pNN200: differences >50 or >200 ms / accepted RR count. CV (RR): 100 x SDNN / mean RR. " +
+                    "The HRV log score is 15 x ln(RMSSD), without the other app's noise filters.",
                     style = MaterialTheme.typography.bodySmall)
                 Text("Arrhythmia flags are not clinically validated. Ectopic counts are possible short/long RR patterns, " +
-                    "not confirmed PACs or PVCs. Other episodes include long RR, irregular, fast, and slow patterns.",
+                    "not confirmed PACs or PVCs. Flags / peaks is not an ectopic burden. Other episodes include long RR, " +
+                    "irregular, fast, and slow patterns.",
                     style = MaterialTheme.typography.bodySmall)
                 Text("Ectopic review needs 11 consecutive detected QRS peaks. Sustained patterns need at least 30 seconds " +
                     "and 20 valid RR intervals. One clean minute is enough; poor contact, noise, and missed detections can still prevent review.",

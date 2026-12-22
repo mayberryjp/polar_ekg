@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -11,7 +12,13 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.unit.dp
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.pdf.PdfRenderer
@@ -56,6 +63,23 @@ class AppTest {
         assertEquals(sessions, engine.store.listSessions())
     }
 
+    @Test fun paperNumbersStripsFromTheLiveEdgeUpward() {
+        val height = mutableStateOf(480.dp)
+        compose.activity.setContent {
+            EcgPaper(listOf(EcgPoint(60_000_000_000L, 0)),
+                Modifier.size(360.dp, height.value), live = true)
+        }
+        val top = compose.onNodeWithText("3/3", substring = true).getUnclippedBoundsInRoot()
+        val middle = compose.onNodeWithText("2/3", substring = true).getUnclippedBoundsInRoot()
+        val bottom = compose.onNodeWithText("1/3", substring = true).getUnclippedBoundsInRoot()
+        val live = compose.onNodeWithTag("live-edge").getUnclippedBoundsInRoot()
+        assertTrue(top.top < middle.top && middle.top < bottom.top)
+        assertEquals(bottom.top, live.top)
+
+        compose.runOnIdle { height.value = 160.dp }
+        compose.onNodeWithText("1/1", substring = true).assertIsDisplayed()
+    }
+
     @Test fun connectionAndMetricsAreAvailableOnDemand() {
         compose.onNodeWithText("Find H10").performClick()
         compose.onNodeWithText("Scan").assertIsDisplayed()
@@ -65,6 +89,14 @@ class AppTest {
         compose.onNodeWithText("Last 60 seconds").assertIsDisplayed()
         compose.onNodeWithTag("metric-rhythm").assertIsDisplayed()
         compose.onNodeWithTag("metric-cv-rr").assertIsDisplayed()
+        compose.onNodeWithTag("metric-hrv-score").assertExists()
+        compose.onNodeWithTag("metric-pnn200").assertExists()
+        compose.onNodeWithTag("metric-detected-beats").assertExists()
+        compose.onNodeWithTag("metric-ectopic-percent").assertExists()
+        compose.onNodeWithTag("metric-qrs-duration").assertExists()
+        compose.onNodeWithTag("metric-qt-qtc").assertExists()
+        compose.onNodeWithText("Unavailable: QRS boundaries unreliable").assertExists()
+        compose.onNodeWithText("Unavailable: QT boundaries unreliable").assertExists()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Sessions").performClick()
         compose.onNodeWithText("Live ECG").performClick()
@@ -187,15 +219,24 @@ class AppTest {
             compose.onNodeWithText("Earlier").performClick()
             compose.waitUntil(10_000) { engine.state.value.review?.positionNs == 0L }
             compose.onNodeWithText("Events (1)").performClick()
-            compose.onNodeWithText("Manual marker").performClick()
-            compose.onNodeWithText("During").assertIsDisplayed()
-            compose.waitUntil(10_000) { (engine.state.value.review?.positionNs ?: 0) > 10_000_000_000L }
-            compose.onNodeWithText("After").performClick()
-            compose.waitUntil(10_000) { (engine.state.value.review?.positionNs ?: 0) >= 30_000_000_000L }
+            val marker = engine.state.value.review!!.events.single()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("event-paper-${marker.id}").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Manual marker").assertIsDisplayed()
+            compose.onNodeWithTag("event-paper-${marker.id}").assertIsDisplayed()
+            compose.onNodeWithText("1/1  26.0s", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("strip-end-0").assertTextEquals("34.0s")
             compose.onNodeWithText("Details").performClick()
             compose.onNodeWithText("Entire session").assertIsDisplayed()
             compose.onNodeWithTag("metric-rhythm").assertIsDisplayed()
             compose.onNodeWithTag("metric-heart-rate").assertIsDisplayed()
+            compose.onNodeWithTag("metric-hrv-score").assertExists()
+            compose.onNodeWithTag("metric-pnn200").assertExists()
+            compose.onNodeWithTag("metric-detected-beats").assertExists()
+            compose.onNodeWithTag("metric-ectopic-percent").assertExists()
+            compose.onNodeWithTag("metric-qrs-duration").assertExists()
+            compose.onNodeWithTag("metric-qt-qtc").assertExists()
+            compose.onNodeWithText("Unavailable: QRS boundaries unreliable").assertExists()
+            compose.onNodeWithText("Unavailable: QT boundaries unreliable").assertExists()
             compose.onNodeWithText("Export").performClick()
             compose.onNodeWithText("Save PDF").assertIsDisplayed()
             compose.onNodeWithText("Share EDF+").assertIsDisplayed()
@@ -205,6 +246,60 @@ class AppTest {
             engine.deleteSession(id)
             compose.waitUntil(10_000) { engine.state.value.sessions.none { it.id == id } }
         }
+    }
+
+    @Test fun eventSnapshotShowsErrorsAndRetriesAtRecordingBoundary() {
+        val event = ReviewEvent(EventKind.FAST, 1_000_000_000L, 30_000_000_000L, "Synthetic event", id = 42)
+        val report = SessionSummary(7, 0, 10_000, "TEST", 130, "Completed", 2, Metrics(), 1, 0, 1)
+        val review = SessionReview(EcgRange(0, 10_000_000_000L),
+            events = listOf(event), loading = false, analysisComplete = true)
+        var attempts = 0
+        val requests = mutableListOf<Triple<Long, Long, Long>>()
+        compose.activity.setContent {
+            PolarEkgTheme {
+                SessionReviewScreen(report, review, Modifier,
+                    onSeek = { _, _ -> }, onExport = {}, onDelete = {}, onRetry = {}, onBack = {},
+                    loadEventSamples = { id, from, to ->
+                        requests += Triple(id, from, to)
+                        if (attempts++ == 0) error("Synthetic load failure")
+                        listOf(EcgPoint(0, 0), EcgPoint(1_000_000_000L, 100))
+                    })
+            }
+        }
+        compose.onNodeWithText("Events (1)").performClick()
+        compose.onNodeWithText("Unable to load event ECG: Synthetic load failure").assertIsDisplayed()
+        compose.onNodeWithText("Retry ECG").performClick()
+        compose.onNodeWithTag("event-paper-42").assertIsDisplayed()
+        compose.onNodeWithText("Snapshot centered at event start; the episode continues beyond this view.").assertExists()
+        compose.onNodeWithText("1/1  -3.0s", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("strip-end-0").assertTextEquals("5.0s")
+        compose.runOnIdle {
+            assertEquals(listOf(Triple(7L, -3_000_000_000L, 5_000_000_000L),
+                Triple(7L, -3_000_000_000L, 5_000_000_000L)), requests)
+        }
+    }
+
+    @Test fun settingsRequestsLinkOpensIssuesAndReportsFailure() {
+        var opened: String? = null
+        var fail = false
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) {
+                if (fail) throw IllegalArgumentException("No browser")
+                opened = uri
+            }
+        }
+        compose.activity.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                ProfileSettingsDialog(UserProfile(), saving = false, onSave = {}, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("Requests and issues").performClick()
+        compose.runOnIdle {
+            assertEquals("https://github.com/mayberryjp/polar_ekg/issues", opened)
+            fail = true
+        }
+        compose.onNodeWithText("Requests and issues").performClick()
+        compose.onNodeWithText("Unable to open the link on this device.").assertIsDisplayed()
     }
 
     @Test fun settingsPersistAndPutAgeGenderRangesInsideTheKpiCards() = runBlocking<Unit> {

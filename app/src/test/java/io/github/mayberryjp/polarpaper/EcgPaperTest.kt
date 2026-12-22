@@ -13,4 +13,11 @@ class EcgPaperTest {
         val advanced = paperStrips(60_100_000_000L, 3_500_000_000L, 3)
         assertTrue(strips.zip(advanced).all { (before, after) -> after.startNs - before.startNs == 100_000_000L })
     }
+
+    @Test fun eventSnapshotCentersTheEventStartEvenForLongEpisodesAndRecordingBoundaries() {
+        val event = ReviewEvent(EventKind.FAST, 1_000_000_000L, 30_000_000_000L, "Long episode")
+        val window = eventSnapshotWindow(event)
+        assertEquals(-3_000_000_000L, window.startNs)
+        assertEquals(5_000_000_000L, window.endNs)
+    }
 }

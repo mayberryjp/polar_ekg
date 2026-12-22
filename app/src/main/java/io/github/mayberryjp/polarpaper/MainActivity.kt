@@ -240,6 +240,7 @@ fun PolarScreen(
                     onExport = { showExport = true }, onDelete = { confirmDelete = true },
                     onRetry = { engine.showReport(report) },
                     onBack = { engine.showReport(null); tab = 1 },
+                    loadEventSamples = engine.store::readEcg,
                     profile = state.profile, onSettings = { settings = true })
             } else if (tab == 1) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
@@ -315,6 +316,7 @@ fun PolarScreen(
                         val rhythm = state.liveRhythm?.analysis
                         MetricCards(state.rolling, "Last 60 seconds", profile = state.profile,
                             rhythm = rhythm?.let { rhythmCounts(it.events, it.beats.size) },
+                            detectedBeats = rhythm?.beats?.size,
                             onRhythm = { panel = LivePanel.Rhythm }, onSettings = { settings = true })
                         TextButton(onClick = { panel = LivePanel.Rhythm }) {
                             Text("View rhythm beats")
